@@ -529,11 +529,11 @@ wheels = [
 
 [[package]]
 name = "fastcore"
-version = "2.3.9"
+version = "2.3.10"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/91/99/741f8887b331eda54f78c95a79a7e52db5ff2eeb0c11c8acdc24c39e4697/fastcore-2.3.9.tar.gz", hash = "sha256:c97ae089b2a9571a8122aada3be4faa79bcf95c3bd3d8f1624425960c2196e32", size = 159395, upload-time = "2026-11-29T04:56:41.068Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/cc/dd263cb2586d7ed9afc366da678fb7e84d8d00eb8bf2ca54358a20678dae/fastcore-2.3.10.tar.gz", hash = "sha256:ae961d7a805dbd9daa8ee18fc6ac4c12d65b872a5a8c3d99d2ebef175dc6a790", size = 159486, upload-time = "2026-11-29T19:44:31.324Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9d/15/dedd7be51039cc57ae4a4483288f5f7aaba763d11e9beb698364556ae459/fastcore-2.3.9-py3-none-any.whl", hash = "sha256:8d5f5cdc4ae59b7467636a5f464de3d588d24aeec6a16fbfa1b3b9d6f2827f47", size = 167629, upload-time = "2026-11-29T04:56:38.988Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/1a/0c34b029788df52451c0fcdd94dd685b63be88ac7dd6c0624985bf7fc7da/fastcore-2.3.10-py3-none-any.whl", hash = "sha256:4f2d7def6541691f23dc239a3eb943ab5c8f8a077f052b1ee7dda8a116bd2155", size = 167740, upload-time = "2026-11-29T19:44:29.563Z" },
 ]
 
 [[package]]

@@ -1,5 +1,16 @@
 <!-- do not remove -->
 
+## 0.0.25
+
+- Add Python-to-notebook and notebook creation tools (`py_to_nb`, `py_to_cells`, `create_nb`, `CreateResult`) in `05_work.ipynb` and re-export them from `nbskill.skill`, supporting AST-based chaptering, module/symbol docstring prose extraction, relative-to-absolute package import rewriting, `__all__` handling, `# %%` percent format, section banners, and non-exported `#| eval: false` `if __name__ == "__main__":` blocks.
+- Make `exec_nb` save cell outputs and `executed_hash` to disk by default (`save_outputs=True`) and capture rendered stdout, stderr, display/execute results, and tracebacks in `ExecResult.outputs` (`CellOutput`) and `str(ExecResult)` so agents immediately see cell outputs; return `inserted_ids` from `edit_nb` and enable `include_outputs=True` by default in `chapter_context`.
+- Rewrite `nbskill.skill`, `SKILL.md`, `index.ipynb`/`README.md`, `05_work.ipynb`, `ROADMAP.md`, and `nbs/llms.txt` to position `nbskill` as a central notebook creation, editing, execution, context, and review tool.
+- Fix `nbs/06_skill.ipynb` export hygiene so test imports are not exported into `nbskill/skill.py`, and include refreshed notebook outputs and `pyskills-llms` metadata.
+
+## 0.0.24
+
+- Update dependencies (`fastcore>=2.3.3`), configure Fastship tag releases, and sync `DEV.md`.
+
 ## 0.0.23
 
 - Add deterministic pure-Python hybrid project graph (`nb_graph`), mesoscale architecture report (`nb_arch`), transitive blast radius with minimal test commands (`impact`), and shortest-path tracing (`trace_path`) in `02_graph.ipynb`, with `.to_mermaid()` and `.to_json()` export.

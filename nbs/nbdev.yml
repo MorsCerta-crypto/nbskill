@@ -1,14 +1,12 @@
 project:
   output-dir: _docs
-
 website:
-  title: "nbskill"
-  site-url: "https://MorsCerta-crypto.github.io/nbskill"
-  description: "Notebook-aware context, editing, execution, and review for Python agents"
+  title: nbskill
+  site-url: https://MorsCerta-crypto.github.io/nbskill
+  description: Central notebook creation, editing, execution, context search, and nbdev review for AI coding agents
   repo-branch: main
-  repo-url: "https://github.com/MorsCerta-crypto/nbskill"
-
+  repo-url: https://github.com/MorsCerta-crypto/nbskill
 format-links:
-  - html
-  - format: commonmark
-    text: Markdown
+- html
+- format: commonmark
+  text: Markdown

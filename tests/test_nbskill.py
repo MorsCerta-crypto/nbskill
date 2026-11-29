@@ -9,9 +9,10 @@ from nbskill.work import install_skill
 
 
 def test_public_pyskill_surface():
-    expected = {"nb_graph", "nb_arch", "impact", "trace_path", "nb_map", "generated_owner",
+    expected = {"create_nb", "py_to_nb", "py_to_cells", "edit_nb", "exec_nb",
+        "nb_graph", "nb_arch", "impact", "trace_path", "nb_map", "generated_owner",
         "chapter_context", "symbol_context", "search_nb", "review_nb", "check_nb",
-        "diff_nb", "notebook_state", "edit_nb", "exec_nb"}
+        "diff_nb", "notebook_state"}
     assert set(nbs.__all__) == expected
 
 
@@ -114,3 +115,99 @@ def test_graph_architecture_impact_and_hybrid_checks(tmp_path):
     codes = {d.code for d in rep.diagnostics}
     # Internal star-import from acme.core is resolved, so `cell-order` still fires!
     assert {"cell-order", "orphan-generated-py", "dead-internal-export", "stale-doc-ref"} <= codes
+
+
+def test_create_nb_and_exec_nb_saves_and_returns_outputs(tmp_path):
+    nb_path = tmp_path / "calc.ipynb"
+    spec = (
+        "%%markdown\n## Math\n---\n"
+        "%%markdown\n`double` doubles a number.\n---\n"
+        "%%code\n#| export\ndef double(x): return x * 2\n---\n"
+        "%%code\nprint('running')\nans = double(21)\nassert ans == 42\nans"
+    )
+    preview = nbs.create_nb(nb_path, spec, default_exp="calc", title="Calc", subtitle="Math helpers.", dry_run=True)
+    assert preview.dry_run and not nb_path.exists() and preview.exported_symbols == ["double"]
+
+    created = nbs.create_nb(nb_path, spec, default_exp="calc", title="Calc", subtitle="Math helpers.")
+    assert nb_path.exists() and created.default_exp == "calc" and created.chapters == ["Math"]
+    with pytest.raises(FileExistsError): nbs.create_nb(nb_path, spec)
+
+    res = nbs.exec_nb(nb_path)
+    assert res.ok and res.saved
+    assert len(res.outputs) == 1
+    assert "running" in res.outputs[0].text and "42" in res.outputs[0].text
+    assert "running" in str(res) and "42" in str(res)
+    assert nbs.notebook_state(nb_path).counts["clean"] == 3
+    assert read_nb(nb_path).cells[-1].outputs
+
+    ch = nbs.chapter_context(nb_path, "Math")
+    assert "running" in ch.cells[-1].output and "42" in ch.cells[-1].output
+
+    ins = nbs.edit_nb(nb_path, [dict(op="insert_cell", after=created.cell_ids[-1], source="raise RuntimeError('boom')")])
+    assert len(ins.inserted_ids) == 1
+    fail = nbs.exec_nb(nb_path, save_outputs=False)
+    assert not fail.ok and not fail.saved
+    assert fail.failure.ename == "RuntimeError" and "boom" in fail.failure.traceback
+    assert any(o.is_error and "RuntimeError" in o.text for o in fail.outputs)
+    assert not read_nb(nb_path).cells[-1].outputs
+
+
+def test_py_to_nb_converts_module_sections_percent_and_guards_generated(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "shop"\n')
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "nbs").mkdir()
+    (tmp_path / "shop/__init__.py").write_text("")
+    (tmp_path / "shop/rates.py").write_text("TAX = 0.2\n")
+    py_mod = tmp_path / "shop/billing.py"
+    py_mod.write_text(
+        '"""Invoice billing helpers.\n\nExtra intro detail.\n"""\n\n'
+        "from .rates import TAX\n\n"
+        "__all__ = ['gross', 'TAX']\n\n"
+        'CURRENCY = "EUR"\n\n'
+        "def _round(v): return round(v, 2)\n\n"
+        "def internal_only(v):\n    return _round(v)\n\n"
+        "def gross(net):\n"
+        '    """Apply tax to net amount."""\n'
+        "    return _round(net * (1 + TAX))\n\n"
+        'if __name__ == "__main__":\n    print(gross(100))\n'
+    )
+    res = nbs.py_to_nb(py_mod)
+    nb_path = Path(res.path)
+    assert nb_path == tmp_path / "nbs/billing.ipynb"
+    assert res.default_exp == "billing"
+    assert res.chapters == ["Setup", "internal_only", "gross", "Entry point"]
+    nb = read_nb(nb_path)
+    sources = [c.source for c in nb.cells]
+    assert any("from shop.rates import TAX" in s for s in sources)
+    assert any("_all_ = ['TAX']" in s for s in sources)
+    assert any("#| exporti\ndef internal_only" in s for s in sources)
+    assert any("#| export\ndef gross" in s for s in sources)
+    assert any("#| eval: false\nif __name__" in s for s in sources)
+
+    # Add visible examples and run end-to-end with exec_nb + review_nb
+    gross_cell = next(c for c in nb.cells if "def gross" in c.source)
+    setup_cell = next(c for c in nb.cells if "CURRENCY" in c.source)
+    int_cell = next(c for c in nb.cells if "def internal_only" in c.source)
+    nbs.edit_nb(nb_path, [
+        dict(op="insert_cell", after=setup_cell.id, source='assert CURRENCY == "EUR"\nCURRENCY'),
+        dict(op="insert_cell", after=int_cell.id, source="assert internal_only(1.234) == 1.23\ninternal_only(1.234)"),
+        dict(op="insert_cell", after=gross_cell.id, source="assert gross(100) == 120.0\ngross(100)"),
+    ])
+    run = nbs.exec_nb(nb_path)
+    assert run.ok and run.saved and any("120.0" in o.text for o in run.outputs)
+    rev = nbs.review_nb(nb_path, include_style=False, include_arch=False)
+    assert rev.diagnostics == [], str(rev)
+
+    # Section banners and percent format
+    sec_cells = nbs.py_to_cells("# --- Parsing ---\ndef parse(x):\n    return x.strip()\n# --- Formatting ---\ndef fmt(x):\n    return x.upper()\n", default_exp="txt")
+    assert [c.source for c in sec_cells if c.cell_type == "markdown" and c.source.startswith("## ")] == ["## Parsing", "## Formatting"]
+    pct_cells = nbs.py_to_cells("# %% [markdown]\n## Intro\nHello\n# %% Demo\nx = 1\n", default_exp="pct")
+    assert any(c.cell_type == "markdown" and c.source == "## Intro" for c in pct_cells)
+    assert any(c.cell_type == "markdown" and c.source == "## Demo" for c in pct_cells)
+
+    # Guard against converting an existing nbdev-generated file
+    gen_py = tmp_path / "shop/gen.py"
+    gen_nb = tmp_path / "nbs/gen.ipynb"
+    nbs.create_nb(gen_nb, default_exp="gen", title="Gen", subtitle="Owner.")
+    gen_py.write_text("# AUTOGENERATED! DO NOT EDIT! File to edit: ../nbs/gen.ipynb.\n# %% ../nbs/gen.ipynb #abc\nx = 1\n")
+    with pytest.raises(ValueError, match="already generated"): nbs.py_to_nb(gen_py)

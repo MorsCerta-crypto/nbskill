@@ -45,4 +45,4 @@ Modules:
 
 - `nbskill.skill`: Use `nbskill.skill` for nbdev notebooks and generated `.py` modules (`from nbskill.skill import *`). Standalone or beside `aai-coding`: `nbskill.skill` for project architecture, blast radius, dependency paths, symbol/chapter bundles, structural and architectural review, clean diffs, and freshness; `exhash`, `rgapi`, and `nbdev-test` for edits, fast grep, and full test runs."""
 
-__version__ = "0.0.24"
+__version__ = "0.0.25"

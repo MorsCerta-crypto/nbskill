@@ -48,4 +48,4 @@ Modules:
 
 - `nbskill.skill`: Use `nbskill.skill` as the central tool for creating, converting, editing, executing, understanding, and reviewing Jupyter/nbdev notebooks (`from nbskill.skill import *`)."""
 
-__version__ = "0.0.25"
+__version__ = "0.0.26"

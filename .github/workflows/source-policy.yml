@@ -1,6 +1,8 @@
 # Generated from ease-ws/scripts/workflow_policy.py
 name: Source policy
 'on':
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:

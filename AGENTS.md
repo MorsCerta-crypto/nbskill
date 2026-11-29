@@ -13,7 +13,7 @@ This is an nbdev notebook-source repository. Edit notebooks in `nbs/`, never gen
 
 Es gilt die gemeinsame Regel in [WORKFLOW.md](WORKFLOW.md). Die zentrale Quelle liegt in ease-ws/WORKFLOW.md. Projektspezifische Kommandos stehen in [DEV.md](DEV.md).
 
-Von `main` auf einem Arbeitsbranch entwickeln und per Pull Request direkt nach `main` übernehmen. Die Projektprüfungen und die Notebookquellen sind verbindlich. Offene Dateien, ungemergte Branches und Worktrees bis zur Übernahme oder Sicherung erhalten.
+Von `main` auf einem Arbeitsbranch entwickeln, lokal prüfen, lokal auf `main` mergen und `main` direkt pushen. Die Projektprüfungen und die Notebookquellen sind verbindlich. Offene Dateien, ungemergte Branches und Worktrees bis zur Übernahme oder Sicherung erhalten.
 
 Lokale Branch-Guards mit `python3 .github/workflow_guard.py install` aktivieren. Bestehende projektspezifische Hooks bleiben erhalten. Bei Produkten verwaltet rsc die Deploymentreferenzen.
 <!-- ease-workflow:end -->

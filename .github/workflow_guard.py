@@ -3,7 +3,7 @@ import argparse, hashlib, json, os, shlex, subprocess, sys
 from pathlib import Path
 
 
-POLICY_SHA256 = '506feb88db55106ca0a20fa9ee5c539221f8fd380b9319c0550dce3efd0907e6'
+POLICY_SHA256 = '4015dfabb18528cf1f9c96d92b17d1ea302e9ca3f8ba7df695436c943495c92f'
 SOURCE_BRANCHES = ('main',)
 DEPLOYMENT_BRANCHES = ('deployed/dev', 'deployed/prod')
 
@@ -12,15 +12,17 @@ def git(repo, *args): return subprocess.run(['git','-C',str(repo),*args],check=T
 
 
 def validate_commit(branch):
-    message = 'Commit on a feature branch; main is the protected integration branch'
-    if not branch or branch in SOURCE_BRANCHES: raise ValueError(message)
+    message = 'Commit on main or a feature branch; deployment refs belong to rsc'
+    if not branch or branch in DEPLOYMENT_BRANCHES: raise ValueError(message)
 
 
 def validate_push(records):
     for record in records.splitlines():
-        _, _, destination, previous = record.split()
-        if destination in {f'refs/heads/{name}' for name in (*SOURCE_BRANCHES,*DEPLOYMENT_BRANCHES)}:
-            raise ValueError(f'{destination}: use reviewed pull requests; deployment refs belong to rsc')
+        local_ref, local_sha, destination, previous = record.split()
+        if destination in {f'refs/heads/{name}' for name in DEPLOYMENT_BRANCHES}:
+            raise ValueError(f'{destination}: deployment refs belong to rsc')
+        if destination in {f'refs/heads/{name}' for name in SOURCE_BRANCHES} and (local_ref == '(delete)' or local_sha == '0'*40):
+            raise ValueError(f'{destination}: source branch must not be deleted')
         if destination.startswith('refs/tags/') and previous != '0'*40:
             raise ValueError('Published tags must not be overwritten or deleted')
 

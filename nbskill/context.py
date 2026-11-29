@@ -151,7 +151,7 @@ def chapter_context(
     path: str | Path,  # Notebook path
     chapter: str,  # Exact or case-insensitive substring match for an H2 chapter title
     *,
-    include_outputs: bool = False,  # Include truncated saved outputs
+    include_outputs: bool = True,  # Include truncated saved outputs
 ) -> ChapterContext:
     "Return one H2 chapter in reading order with cell IDs, hashes, and freshness."
     p = Path(path).expanduser()

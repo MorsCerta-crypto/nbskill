@@ -1,6 +1,6 @@
 # Development and releases
 
-Use the shared Fastship command below to open a pull request and clean up its branch after the merge. Push a new version tag on the reviewed `main` commit to build and publish the private GitHub release.
+Develop on `pr/<description>` from `main`, run the local checks, merge locally with `--no-ff` into `main`, and push `main` directly to `origin`. Release from clean, verified `main` via Fastship (`ship-release`), which pushes the `v<version>` tag so `package-release.yml` builds and publishes the GitHub release.
 
 See [DEVELOPMENT.md](DEVELOPMENT.md) for setup, tests, and releases and [WORKFLOW.md](WORKFLOW.md) for the shared policy.
 
@@ -19,7 +19,14 @@ git branch -d pr/<beschreibung>
 
 Die lokalen Pre-Commit- und Pre-Merge-Hooks prüfen den Stand vor der Übernahme. `main` bleibt auf GitHub gegen Löschen und Force-Push geschützt.
 
-Releases erfolgen aus dem geprüften `main` über Fastship (`ship-release` mit `[tool.fastship] release = "tag"` oder `ship-gh`). Bei Anwendungen startet der erfolgreiche `main`-Lauf die eingerichtete Entwicklungsfreigabe; ein Release-Tag beantragt die Produktionsfreigabe für den erprobten Kandidaten. Bei Bibliotheken startet der Release-Tag die Paketveröffentlichung. Die Projektanleitung nennt die Prüfkommandos, das Ziel und die Voraussetzungen. Die gemeinsame Regel steht in [WORKFLOW.md](WORKFLOW.md).
+### Workspace (`fastws`) und Releases (`fastship`)
+
+- **Workspace-Werkzeuge (aus `ease-ws`):** `make releases` (`ws-releases`) zeigt unveröffentlichte Bibliotheks-Commits, `make dev-link REPO=<projekt>` / `make dev-unlink REPO=<projekt>` verknüpft lokale Bibliotheken editierbar ohne Änderung an `uv.lock`, und `make bump` aktualisiert Abhängigkeiten lokal in isolierten `.worktrees/`.
+- **Releases mit Fastship (aus sauberem, geprüftem `main`):**
+  - Tag-gesteuerte Bibliotheks- und Produkt-Releases mit `[tool.fastship] release = "tag"`: `ship-release` erstellt und pusht `v<version>` (CI baut und veröffentlicht die Artefakte) und hebt danach lokal die nächste Entwicklungsversion an.
+  - Changelog-geführte GitHub-Releases direkt aus `main`: `ship-gh`.
+
+Bei Anwendungen startet der erfolgreiche `main`-Lauf die eingerichtete Entwicklungsfreigabe; ein Release-Tag beantragt die Produktionsfreigabe für den erprobten Kandidaten. Bei Bibliotheken startet der Release-Tag die Paketveröffentlichung. Die gemeinsame Regel steht in [WORKFLOW.md](WORKFLOW.md).
 <!-- ease-dev:end -->
 
 ## Freigabepfad dieses Projekts

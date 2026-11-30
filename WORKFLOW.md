@@ -47,7 +47,7 @@ Nach dem Rollout müssen Readiness, fachliche Probe und Workerzustand zum konkre
 
 Ein unveränderlicher Release-Tag startet Build, Installationsprobe und Veröffentlichung einer Bibliothek. Der Workflow prüft, dass der Tag zu der Paketversion passt und auf einen geprüften Commit in `main` zeigt. Bestehende Tagformate bleiben gültig.
 
-DocAI und ease-ui veröffentlichen auf PyPI. Der Veröffentlichungsjob nutzt PyPI Trusted Publishing und erhält `id-token: write` für die Umgebung `pypi`. Interne Bibliotheken veröffentlichen die geprüften Artefakte am GitHub-Release ihres Repositorys. Nur der Job für GitHub-Releases erhält `contents: write`. Testläufe bauen und prüfen dieselben Artefakte ohne Veröffentlichung.
+Alle Bibliotheken veröffentlichen die geprüften Artefakte ausschließlich am GitHub-Release ihres privaten Repositorys. Nur der Job für GitHub-Releases erhält `contents: write`. Testläufe bauen und prüfen dieselben Artefakte ohne Veröffentlichung.
 
 Fastship bereitet Release-Notizen vor und kann GitHub-Releases mit den bereits geprüften Artefakten anlegen. Wenn der Tag-Workflow die Veröffentlichung übernimmt, startet Fastship keinen zweiten Upload. In `DEV.md` stehen das Buildkommando, das Tagformat, das Ziel und der Einrichtungsstand.
 

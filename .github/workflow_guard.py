@@ -3,7 +3,7 @@ import argparse, hashlib, json, os, shlex, subprocess, sys
 from pathlib import Path
 
 
-POLICY_SHA256 = '4015dfabb18528cf1f9c96d92b17d1ea302e9ca3f8ba7df695436c943495c92f'
+POLICY_SHA256 = '95c1fb43eacc0bf33b366c07fabdcc2c3365e564be33d91ff9a8e0930a19f1ef'
 SOURCE_BRANCHES = ('main',)
 DEPLOYMENT_BRANCHES = ('deployed/dev', 'deployed/prod')
 

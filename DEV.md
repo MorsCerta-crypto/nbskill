@@ -1,23 +1,21 @@
 # Development and releases
 
-Develop on `pr/<description>` from `main`, run the local checks, merge locally with `--no-ff` into `main`, and push `main` directly to `origin`. Release from clean, verified `main` via Fastship (`ship-release`), which pushes the `v<version>` tag so `package-release.yml` builds and publishes the GitHub release.
+Develop on `pr/<description>` from `main`, run the local checks, and use the workspace tool `ease-pr` to open a pull request, squash-merge it into `main`, and clean the verified branch. Release from clean, verified `main` via Fastship (`ship-release`), which pushes the `v<version>` tag so `package-release.yml` builds and publishes the GitHub release.
 
 See [DEVELOPMENT.md](DEVELOPMENT.md) for setup, tests, and releases and [WORKFLOW.md](WORKFLOW.md) for the shared policy.
 
 <!-- ease-dev:start -->
 ## Gemeinsamer Entwicklungsablauf
 
-Neue Arbeit beginnt auf einem `pr/<beschreibung>`-Branch vom aktuellen `main`. Führe im Projekt die Pflichtprüfungen aus, übernimm den geprüften Stand lokal linear per Fast-Forward ohne Merge-Commit nach `main` (falls `main` inzwischen fortgeschritten ist, den Arbeitsbranch zuvor mit `git rebase main` aktualisieren) und pushe `main` direkt nach `origin`.
+Neue Arbeit beginnt auf einem `pr/<beschreibung>`-Branch vom aktuellen `main`. Führe im Projekt die Pflichtprüfungen aus und committe die beabsichtigten Änderungen. Veröffentliche den sauberen Arbeitscheckout mit dem Workspace-Werkzeug `ease-pr` als Pull Request nach `main`. Warte vor `merge` die erforderlichen Prüfungen und Reviews ab. `ease-pr` verwendet die angemeldete GitHub CLI (`gh auth login`). Die folgenden Befehle laufen aus `ease-ws`; `<projektpfad>` bezeichnet den jeweiligen Arbeitscheckout.
 
 ```sh
-git switch main
-git pull --ff-only origin main
-git merge --ff-only pr/<beschreibung>
-git push origin main
-git branch -d pr/<beschreibung>
+./ease-pr open --repo <projektpfad> --title "Beschreibung der Änderung" --body-file <pr-text>
+./ease-pr merge --repo <projektpfad> --number <pr-nummer>
+./ease-pr cleanup --repo <projektpfad> --number <pr-nummer>
 ```
 
-Die lokalen Pre-Commit- und Pre-Push-Hooks prüfen den Stand vor Commit und Push. `main` bleibt auf GitHub gegen Löschen und Force-Push geschützt.
+Die lokalen Pre-Commit-Hooks und die erforderlichen Pull-Request-Prüfungen laufen vor dem Squash-Merge. Das Workspace-Werkzeug speichert den geprüften Branchstand vor dem Merge und bereinigt anschließend nur nachweislich übernommene Branchstände ohne offene Dateien oder zusätzliche Commits. Ist der Arbeitsbranch im aktuellen Checkout aktiv, bleibt dieser nach der Bereinigung ohne Branch auf dem Squash-Commit. Andere Worktrees bleiben erhalten. Aktualisiere den Hauptcheckout auf `main` mit `git pull --ff-only origin main`. Der vollständige Ablauf und der Übernahmenachweis stehen in `WORKFLOW.md`.
 
 ### Workspace (`fastws`) und Releases (`fastship`)
 

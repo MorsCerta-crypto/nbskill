@@ -3,7 +3,7 @@ import argparse, hashlib, json, os, shlex, subprocess, sys
 from pathlib import Path
 
 
-POLICY_SHA256 = 'f2ee3d6306bbc71914603e808f255a4999c453a11a36a82653761faaa0d22c8f'
+POLICY_SHA256 = 'a7fc2c057a6ea38a1f0c7310f10d0e65d85f68fda05e6a983107cbbaf9ab9e89'
 SOURCE_BRANCHES = ('main',)
 DEPLOYMENT_BRANCHES = ('deployed/dev', 'deployed/prod')
 
@@ -72,6 +72,7 @@ def run_hook(repo, name, args):
     elif name=='pre-push': validate_push(records)
     common = Path(git(repo,'rev-parse','--path-format=absolute','--git-common-dir'))
     previous = Path(json.loads((common/'ease-workflow/previous.json').read_text())['hooks'])/name
+    if previous.parent==common.parent/'.githooks': previous = Path(repo)/'.githooks'/name
     if previous.is_file() and os.access(previous,os.X_OK): subprocess.run([str(previous),*args],cwd=repo,input=records,text=True,check=True)
 
 

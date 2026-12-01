@@ -7,17 +7,17 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for setup, tests, and releases and [WORKFLO
 <!-- ease-dev:start -->
 ## Gemeinsamer Entwicklungsablauf
 
-Neue Arbeit beginnt auf einem `pr/<beschreibung>`-Branch vom aktuellen `main`. Führe im Projekt die Pflichtprüfungen aus, merge den geprüften Stand lokal mit einem Merge-Commit nach `main` und pushe `main` direkt nach `origin`.
+Neue Arbeit beginnt auf einem `pr/<beschreibung>`-Branch vom aktuellen `main`. Führe im Projekt die Pflichtprüfungen aus, übernimm den geprüften Stand lokal linear per Fast-Forward ohne Merge-Commit nach `main` (falls `main` inzwischen fortgeschritten ist, den Arbeitsbranch zuvor mit `git rebase main` aktualisieren) und pushe `main` direkt nach `origin`.
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git merge --no-ff pr/<beschreibung>
+git merge --ff-only pr/<beschreibung>
 git push origin main
 git branch -d pr/<beschreibung>
 ```
 
-Die lokalen Pre-Commit- und Pre-Merge-Hooks prüfen den Stand vor der Übernahme. `main` bleibt auf GitHub gegen Löschen und Force-Push geschützt.
+Die lokalen Pre-Commit- und Pre-Push-Hooks prüfen den Stand vor Commit und Push. `main` bleibt auf GitHub gegen Löschen und Force-Push geschützt.
 
 ### Workspace (`fastws`) und Releases (`fastship`)
 

@@ -16,11 +16,11 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = [
-    "execnb>=0.2.2",
-    "fastaistyle>=0.0.15",
-    "fastcore>=2.3.3",
-    "nbdev>=3.3.25",
-    "pyskills>=0.0.33",
+    "execnb>=0.4.1",
+    "fastaistyle>=0.0.21",
+    "fastcore>=2.3.13",
+    "nbdev>=3.3.38",
+    "pyskills>=0.0.45",
 ]
 
 [project.urls]
@@ -60,12 +60,13 @@ release = "tag"
 
 [dependency-groups]
 dev = [
-    "fastship>=0.1.10",
-    "ipykernel>=7.2.0",
+    "aai-octavo>=0.0.8",
+    "fastship>=0.1.21",
+    "ipykernel>=7.4.0",
     "jupyter>=1.1.1",
-    "nbdev>=3.3.25",
-    "pre-commit>=4.0",
-    "pytest>=9.0.3",
+    "nbdev>=3.3.38",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
 ]
 
 [tool.chkstyle]
@@ -76,5 +77,5 @@ skip_paths = ["nbskill/_modidx.py"]
 testpaths = ["tests"]
 
 [tool.uv.sources]
-# This revision recognises nbdev exporti cells when analysing import usage.
+# Retain the notebook-compatible checker until its newer style rules are adopted.
 fastaistyle = { git = "https://github.com/AnswerDotAI/fastaistyle", rev = "1d40ae72569b68d56187e441ac46cceb8f6053ce" }

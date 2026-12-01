@@ -1,0 +1,26 @@
+math: dollars
+title: nbskill
+site-url: https://MorsCerta-crypto.github.io/nbskill
+description: Central notebook creation, editing, execution, context search, and nbdev
+  review for AI coding agents
+open-graph: true
+twitter-card: true
+toc: true
+output: ../_docs
+toc-depth: 2
+nav-links:
+  - text: Get started
+    href: getting_started.html
+  - text: API
+    href: work.html
+  - text: Documentation
+    href: documentation.html
+tools:
+  - icon: github
+    href: https://github.com/MorsCerta-crypto/nbskill
+    label: Source on GitHub
+exclude:
+  - nbdev.yml
+  - sidebar.yml
+  - styles.css
+

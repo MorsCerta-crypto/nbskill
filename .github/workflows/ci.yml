@@ -1,0 +1,25 @@
+name: CI
+'on':
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fast-check:
+    uses: MorsCerta-crypto/ease-ws/.github/workflows/reusable-fast-check.yml@v1.1.0
+    with:
+      nbdev: true
+      chkstyle_path: nbs
+      use_gcp_index: ${{ vars.GCP_WIF_PROVIDER != '' }}
+      wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
+      run_nbdev_test: true

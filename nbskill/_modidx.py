@@ -218,3 +218,17 @@ d = { 'syms': { 'nbskill.context': { 'nbskill.context.ChapterSummary': ('context
                 'doc_host': 'https://MorsCerta-crypto.github.io',
                 'doc_baseurl': '/nbskill',
                 'lib_path': 'nbskill'}}
+
+docs = { 'Docs': [ ( 'Getting started',
+              'getting_started.md',
+              'Read a notebook, make an atomic edit, and inspect its execution evidence.'),
+            ( 'Build and preview the documentation',
+              'documentation.md',
+              'Publish notebook lessons as searchable HTML and Markdown with Octavo.'),
+            'nbskill.core',
+            'nbskill.state',
+            'nbskill.graph',
+            'nbskill.context',
+            'nbskill.review',
+            'nbskill.work',
+            'nbskill.skill']}

@@ -17,7 +17,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 .github/workflow_guard.py check
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        if: hashFiles('.github/quick-checks.sh') != ''
+        with:
+          enable-cache: false
+      - name: Quick project checks
+        if: hashFiles('.github/quick-checks.sh') != ''
+        run: sh .github/quick-checks.sh

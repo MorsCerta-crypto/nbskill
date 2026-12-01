@@ -3,7 +3,7 @@ import argparse, hashlib, json, os, shlex, subprocess, sys
 from pathlib import Path
 
 
-POLICY_SHA256 = '95c1fb43eacc0bf33b366c07fabdcc2c3365e564be33d91ff9a8e0930a19f1ef'
+POLICY_SHA256 = '2d4ba381ed3b7b247bf92ca584d7cc1810aba6c8acbe29b4fd85aeab306ac34b'
 SOURCE_BRANCHES = ('main',)
 DEPLOYMENT_BRANCHES = ('deployed/dev', 'deployed/prod')
 
@@ -49,6 +49,9 @@ def install(repo):
     hooks.mkdir(parents=True,exist_ok=True)
     (directory/'guard.py').write_text((repo/'.github/workflow_guard.py').read_text())
     native = Path(json.loads(state.read_text())['hooks'])
+    if native == common/'hooks' and (repo/'.githooks').is_dir() and not (repo/'tools/git_hooks.py').is_file():
+        native = (repo/'.githooks').resolve()
+        state.write_text(json.dumps(dict(hooks=str(native)),indent=2)+'\n')
     names = {'pre-commit','pre-push','pre-merge-commit'}
     if native.is_dir(): names.update(path.name for path in native.iterdir() if path.is_file() and '.' not in path.name and os.access(path,os.X_OK))
     for name in sorted(names):

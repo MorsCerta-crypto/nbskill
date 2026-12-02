@@ -1,6 +1,6 @@
 # nbskill roadmap
 
-`nbskill` is a central Python package and Pyskill for AI coding agents working with Jupyter and nbdev notebooks, built around three pillars:
+`nbskill` is a central Python package and Pyskill for AI coding agents working with Jupyter and Fastship notebooks, built around three pillars:
 
 1. **Central notebook creation, editing, and execution:** `py_to_nb`, `py_to_cells`, `create_nb`, atomic `edit_nb` with strict hash/match checks, and `exec_nb` saving outputs by default and returning rendered cell outputs directly to the caller.
 2. **Structural architecture & focused context:** `nb_graph`, `nb_arch`, `impact`, `trace_path`, `nb_map`, `generated_owner`, `chapter_context` (with saved outputs by default), `symbol_context`, and `search_nb`.
@@ -9,5 +9,5 @@
 ## Guardrails
 
 - Keep notebook creation, editing, execution, and Python-to-notebook conversion deterministic, fast, and free of hidden side effects.
-- Every notebook in `nbs/` must pass `nbdev-test`, `chkstyle`, and `review_nb` without `#| hide` workarounds.
-- Keep generated Python in `nbskill/` strictly derived from `nbs/` via `nbdev-export`.
+- Every notebook in `nbs/` must pass `ship-test`, `chkstyle`, and `review_nb` without `#| hide` workarounds.
+- Keep generated Python in `nbskill/` strictly derived from `nbs/` via `ship-export`.

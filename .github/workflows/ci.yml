@@ -39,15 +39,13 @@ jobs:
       - name: Style check
         run: .venv/bin/chkstyle nbs
 
-      - name: Verify clean nbdev export
+      - name: Verify clean Fastship export
         run: |
-          .venv/bin/nbdev-export
+          .venv/bin/ship-export
           git diff --exit-code
 
       - name: Run tests
-        run: |
-          .venv/bin/pytest -q
-          .venv/bin/nbdev-test
+        run: .venv/bin/ship-test
 
-      - name: Build Octavo documentation
-        run: .venv/bin/nbdev-docs
+      - name: Build Fastship documentation
+        run: .venv/bin/ship-docs --strict

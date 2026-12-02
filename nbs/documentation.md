@@ -1,58 +1,62 @@
 ---
 title: Build and preview the documentation
-description: Publish notebook lessons as searchable HTML and Markdown with Octavo.
+description: Build searchable HTML, Markdown, and agent documentation with Fastship.
 order: -1
 ---
 
-nbskill uses [Octavo](https://answerdotai.github.io/octavo/) through nbdev to render the notebooks in `nbs/`. The same source contains the implementation, explanations, examples, and saved outputs. The site adds navigation, symbol links, a table of contents, and Pagefind search.
+nbskill uses [Fastship](https://ship.fast.ai/) to export, test, and document the notebooks in `nbs/`. Fastship combines the notebook workflow with the documentation renderer developed in Octavo. The site includes Pagefind search, symbol links, chapter navigation, Markdown copies, and documentation indexes for agents.
 
 ## Build locally
 
-From the repository root, install the locked development environment and build:
+From the repository root:
 
 ```sh
 uv sync --locked
-uv run --locked nbdev-docs
+uv run --locked ship-export
+uv run --locked ship-test
+uv run --locked ship-docs --strict
 ```
 
-The site is written to `_docs/`. Each notebook or guide produces an HTML page and a Markdown copy. The build also generates `llms.txt` and companion indexes, a search index, and a sitemap using the configured public site address.
+`ship-export` regenerates the Python package, symbol index, and README from notebook sources. `ship-test` runs notebook lessons and the Python test suite once. `ship-docs --strict` builds the site and reports broken local links as errors.
 
-Octavo replaces the output directory on every build. The configured `output: ../_docs` is relative to `nbs/octavo.yml` and keeps generated files separate from the notebook sources.
+The site is written to `_docs/`. Each source page has an HTML version and a Markdown copy. Fastship also generates the Pagefind index, sitemap, `llms.txt`, and companion documentation indexes. Treat `_docs/` as generated output.
 
 ## Preview changes
 
 ```sh
-uv run --locked nbdev-preview
+uv run --locked ship-preview
 ```
 
-Preview serves the site locally and rebuilds when source files change. Refresh the browser after a rebuild. No Quarto installation is needed for either command.
+Open the local address printed by the command. Fastship rebuilds the site when source files change. Refresh the browser after a rebuild. The renderer runs in Python and requires no Quarto installation.
 
 ## Keep notebook output current
 
-Octavo renders notebook outputs already stored in the source. It does not execute the notebook examples while building the site. nbdev processes the notebook's imports and API documentation as part of rendering.
+Fastship renders saved notebook outputs. A documentation build does not execute ordinary notebook lessons. It processes imports and API documentation while rendering.
 
-After changing a lesson, execute the affected notebook with `exec_nb` and inspect its returned outputs and failure details. Then regenerate the package and README when their source changed:
+After changing a lesson, run `exec_nb` and inspect the returned outputs and failure details. Before sharing changes, refresh saved outputs and rebuild:
 
 ```sh
-uv run --locked nbdev-export
-uv run --locked nbdev-readme
-uv run --locked nbdev-docs
+uv run --locked ship-export
+uv run --locked ship-test --save
+uv run --locked ship-docs --strict
 ```
 
-Plain Markdown guides contain illustrative code blocks. Those blocks do not execute during a build. Executable notebook lessons remain the evidence for nbskill's behavior. See [Getting started](getting_started.md) for a complete read, edit, execute, and review sequence.
+`exec_nb` also records execution hashes used by `notebook_state`. `ship-test --save` refreshes outputs without adding those hashes. A successful test run and a clean state report describe different evidence. See [Getting started](getting_started.md) for the read, edit, execute, and review sequence.
+
+The plain `python` fences in these Markdown guides are illustrative. Executable notebook lessons provide the behavior checks.
 
 ## Link source pages and symbols
 
-Use source filenames in authored links, such as `[Execution](05_work.ipynb)`. Octavo resolves them separately for HTML and Markdown. Each notebook keeps its existing page name, such as `work.html`, while Markdown copies use `work.md`.
+Use source filenames in authored links, such as `[Execution](05_work.ipynb)`. Fastship resolves them for HTML and Markdown. The execution page becomes `work.html`, with `work.md` as its Markdown copy.
 
-Backticked public symbols such as `edit_nb`, `exec_nb`, and `review_nb` link to their API documentation. The package's existing nbdev entry point exposes its symbol index to other compatible documentation sites.
+Backticked public symbols such as `edit_nb`, `exec_nb`, and `review_nb` link to their API documentation. The package registers its symbol index through the `fastship` entry point so compatible projects can link to nbskill symbols.
 
-Octavo also supports callouts, tabs, cross references, diagrams, and directory sections. Add them when they help explain a notebook concept. [Octavo's documentation](https://answerdotai.github.io/octavo/) describes the supported syntax.
+Fastship supports callouts, tabs, cross references, diagrams, and directory sections. Use these when they clarify a notebook lesson. See the [Fastship documentation guide](https://ship.fast.ai/explanations/docs.md) for supported syntax.
 
 ## Configure the site
 
-`nbs/octavo.yml` selects Octavo for `nbdev-docs` and `nbdev-preview`. It sets the output directory, navigation, public site address, and table of contents depth. The configuration excludes the retained Quarto sidebar, metadata, and stylesheet from published assets.
+Packaging metadata and site settings live in `pyproject.toml`. `[tool.fastship]` sets `ship-path = "nbs"`, navigation links, table of contents depth, and notebook metadata to retain when cleaning. Fastship reads the title, description, repository, and documentation address from the package metadata.
 
-The site uses Octavo's native theme and search. The old Quarto `cosmo` theme, Bootstrap stylesheet selectors, and issue action menu are not reproduced. The header's GitHub link opens the source repository. Legacy Quarto configuration remains available in the checkout for comparison.
+The site uses Fastship's native theme and search. Notebook filenames and public page addresses remain stable. New notebooks can stay in `nbs/` alongside the existing sources.
 
-The generated `_docs/` directory can be served by static hosting. Building locally does not deploy it to GitHub Pages.
+Building the site does not deploy it. Serve `_docs/` with static hosting when publishing the documentation.

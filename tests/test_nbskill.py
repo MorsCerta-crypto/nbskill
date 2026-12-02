@@ -105,7 +105,7 @@ def test_graph_architecture_impact_and_hybrid_checks(tmp_path):
     assert "flowchart LR" in g.to_mermaid() and '"package": "acme"' in g.to_json()
 
     imp = nbs.impact("base_rate", scope=tmp_path)
-    assert "tests/test_app.py" in imp.test_files and any("pytest" in c for c in imp.suggested_commands)
+    assert "tests/test_app.py" in imp.test_files and any(c.startswith("ship-test ") for c in imp.suggested_commands)
     assert nbs.trace_path("01_app", "00_core", scope=tmp_path).found
 
     ctx = nbs.symbol_context("Item", scope=tmp_path)

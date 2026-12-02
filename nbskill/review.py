@@ -5,7 +5,7 @@
 # %% auto #0
 __all__ = ['Diagnostic', 'ReviewReport', 'review_nb', 'check_nb']
 
-# %% ../nbs/04_review.ipynb #d4f0a39e
+# %% #d4f0a39e
 import ast, builtins, re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -19,8 +19,8 @@ from .core import (cell_defs, cell_directives, cell_export_module, cell_imports,
 from .graph import ProjectGraph, nb_graph
 from .state import cell_dependencies
 
-# %% ../nbs/04_review.ipynb #6904c6a0
-@dataclass(frozen=True)
+# %% #6904c6a0
+@dataclass(frozen=True)  # chkstyle: ignore - The diagnostic schema and report display form one reading unit.
 class Diagnostic:
     "One actionable notebook finding with stable cell identity and reader-facing hint."
     code: str
@@ -61,14 +61,13 @@ class ReviewReport:
 
     def __str__(self) -> str:
         c = self.counts
-        header = (f"Review {self.path}: {c['total']} finding(s) (errors={c['error']}, structure={c['structure']}, "
-            f"state={c['state']}, narrative={c['narrative']}, architecture={c['architecture']}, style={c['style']})")
+        header = f"Review {self.path}: {c['total']} finding(s) (errors={c['error']}, structure={c['structure']}, state={c['state']}, narrative={c['narrative']}, architecture={c['architecture']}, style={c['style']})"
         if not self.diagnostics: return header + "\nClean."
         return "\n".join([header, *(str(d) for d in self.diagnostics)])
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
-# %% ../nbs/04_review.ipynb #94c0f217
+# %% #94c0f217
 def _rel(nb_path: Path, root: Path) -> str:
     try: return nb_path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError: return str(nb_path)
@@ -84,7 +83,7 @@ def _chapter_map(nb) -> dict[int, str]:
         for i in range(ch.start, ch.end): mapping[i] = ch.title
     return mapping
 
-# %% ../nbs/04_review.ipynb #68deb4bb
+# %% #68deb4bb
 def _heading_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:
     problems = []
     has_exp = any("default_exp" in cell_directives(c) for c in nb.cells)
@@ -108,8 +107,8 @@ def _heading_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:
         prev_level = lvl
     return problems
 
-# %% ../nbs/04_review.ipynb #c01b28be
-_PY_CELL_ID_RE = re.compile(r"^#\s*%%\s+.+?\.ipynb\s+#([A-Za-z0-9_-]+)", re.MULTILINE)
+# %% #c01b28be
+_PY_CELL_ID_RE = re.compile(r"^#\s*%%\s+(?:.+?\.ipynb\s+)?#([A-Za-z0-9_-]+)", re.MULTILINE)
 
 def _is_import_stmt(node) -> bool: return isinstance(node, (ast.Import, ast.ImportFrom))
 
@@ -120,14 +119,14 @@ def _export_sync_problems(nb_path: Path, nb, rel: str, *, multi_owner_mods: set[
     problems = []
     for mod, py_path in targets.items():
         if not py_path.is_file():
-            problems.append(_diag("exported-py-missing", "structure", rel, f"Generated module `{py_path.name}` is missing", severity="error", hint="Run `nbdev-export`"))
+            problems.append(_diag("exported-py-missing", "structure", rel, f"Generated module `{py_path.name}` is missing", severity="error", hint="Run `ship-export`"))
             continue
         py_text = py_path.read_text(encoding="utf-8", errors="replace")
         py_ids = set(_PY_CELL_ID_RE.findall(py_text))
         nb_ids = {str(c.get("id", "")) for c in nb.cells if cell_export_module(c, default_exp) == mod and c.get("id")}
         is_shared = bool(multi_owner_mods and any(m == mod or m.endswith("." + mod) for m in multi_owner_mods))
         if py_ids and nb_ids and ((not (nb_ids <= py_ids)) if is_shared else (py_ids != nb_ids)):
-            problems.append(_diag("exported-py-stale", "structure", rel, f"Generated `{py_path.name}` cell IDs differ from notebook exports", hint="Run `nbdev-export` to sync generated Python"))
+            problems.append(_diag("exported-py-stale", "structure", rel, f"Generated `{py_path.name}` cell IDs differ from notebook exports", hint="Run `ship-export` to sync generated Python"))
         py_code_lines = sum(bool(ln.strip()) and not ln.lstrip().startswith("#") for ln in py_text.splitlines())
         if py_code_lines > 800:
             problems.append(_diag("large-generated-py", "structure", rel, f"Generated `{py_path.name}` has {py_code_lines} code lines", hint="Split the notebook into smaller focused modules"))
@@ -159,8 +158,8 @@ def _structure_problems(nb_path: Path, nb, rel: str, ch_map: dict[int, str], *, 
             else: seen_imports[key] = str(cell.get("id", ""))
     return problems
 
-# %% ../nbs/04_review.ipynb #c0343547
-_BUILTINS = frozenset(dir(builtins))
+# %% #c0343547
+_BUILTINS = frozenset(dir(builtins))  # chkstyle: ignore - Call extraction and later binding detection precede their shared lesson.
 _SHORT_SCRATCH = frozenset({"nb", "df", "ax", "fn", "ch", "st", "ts", "ok", "res", "out", "tmp", "val", "err", "msg", "src", "txt", "raw", "idx", "row", "col", "key", "cfg", "doc", "ret", "ans"})
 
 def _top_level_calls(tree: ast.Module) -> list[tuple[str, int]]:
@@ -177,8 +176,20 @@ def _later_binder(bindings_by_idx: list, name: str, after_idx: int) -> int | Non
         if name in bindings_by_idx[j]: return j
     return None
 
-# %% ../nbs/04_review.ipynb #f48c13f7
-def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = None) -> list[Diagnostic]:
+# %% #f48c13f7
+def _call_order_problems(nb, cell, idx: int, rel: str, ch: str, tree, cell_avail: set, defs_per_cell: list) -> list[Diagnostic]:
+    problems = []
+    for cname, lineno in _top_level_calls(tree):
+        if cname in cell_avail: continue
+        later = _later_binder(defs_per_cell, cname, idx)
+        if later is not None:
+            problems.append(_diag("cell-order", "state", rel, f"`{cname}` is called before its definition/import in later cell {nb.cells[later].get('id', later)}", cell=cell, chapter=ch, lineno=lineno, severity="error", hint="Move the definition or import above this call"))
+        else:
+            problems.append(_diag("missing-import", "state", rel, f"`{cname}` is called without an earlier definition or import", cell=cell, chapter=ch, lineno=lineno, hint="Import or define the callable above this cell"))
+    return problems
+
+# %% #7453ce8f
+def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = None) -> list[Diagnostic]:  # chkstyle: ignore - The ordered state scan is demonstrated as a complete operation.
     problems = []
     defs_per_cell, reads_per_cell, eval_flags = [], [], []
     for cell in nb.cells:
@@ -192,7 +203,7 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
             reads_per_cell.append(set())
             eval_flags.append(False)
     active_defs, eval_only_defs, star_imported, defined_in, read_after_def = set(_BUILTINS), set(), False, {}, set()
-    for idx, cell in enumerate(nb.cells):
+    for idx, cell in enumerate(nb.cells):  # chkstyle: ignore - State updates must follow notebook execution order.
         if cell.get("cell_type") != "code": continue
         ch = ch_map.get(idx, "")
         if any(o.get("output_type") == "error" for o in (cell.get("outputs") or [])):
@@ -205,13 +216,7 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
         tree, _ = parse_cell_ast(cell)
         cell_avail = active_defs | defs_per_cell[idx]
         if tree is not None and not star_imported:
-            for cname, lineno in _top_level_calls(tree):
-                if cname in cell_avail: continue
-                later = _later_binder(defs_per_cell, cname, idx)
-                if later is not None:
-                    problems.append(_diag("cell-order", "state", rel, f"`{cname}` is called before its definition/import in later cell {nb.cells[later].get('id', later)}", cell=cell, chapter=ch, lineno=lineno, severity="error", hint="Move the definition or import above this call"))
-                else:
-                    problems.append(_diag("missing-import", "state", rel, f"`{cname}` is called without an earlier definition or import", cell=cell, chapter=ch, lineno=lineno, hint="Import or define the callable above this cell"))
+            problems.extend(_call_order_problems(nb, cell, idx, rel, ch, tree, cell_avail, defs_per_cell))
         if not is_exported(cell):
             for name in reads_per_cell[idx]:
                 if name in defined_in: read_after_def.add(name)
@@ -227,7 +232,7 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
         eval_only_defs.difference_update(defs_per_cell[idx])
     return problems
 
-# %% ../nbs/04_review.ipynb #d8ed00da
+# %% #d8ed00da
 _ASSERT_FUNCS = frozenset({"test_eq", "test_ne", "test_fail", "expect_fail", "test_close", "test_is", "test_stdout", "test_warns", "test_shuffled", "test"})
 
 def _has_assertion(tree: ast.Module) -> bool:
@@ -245,6 +250,7 @@ def _cell_refs_any(tree: ast.Module, names: set[str]) -> bool:
         if isinstance(node, ast.Attribute) and node.attr in names: return True
     return False
 
+# %% #61ed1c91
 def _example_antipatterns(cell, rel: str, ch: str) -> list[Diagnostic]:
     tree, _ = parse_cell_ast(cell)
     if tree is None or not tree.body: return []
@@ -256,8 +262,8 @@ def _example_antipatterns(cell, rel: str, ch: str) -> list[Diagnostic]:
         found.append(_diag("example-try-except", "narrative", rel, "Example cell uses top-level `try`/`except`", cell=cell, chapter=ch, hint="Use `expect_fail` or `test_fail` to demonstrate expected errors concisely"))
     return found
 
-# %% ../nbs/04_review.ipynb #6a792051
-def _hide_balance_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:
+# %% #6a792051
+def _hide_balance_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:  # chkstyle: ignore - Chapter literacy and visibility are demonstrated together below.
     problems = []
     code_cells = [(i, c) for i, c in enumerate(nb.cells) if c.get("cell_type") == "code"]
     hidden_count = sum(is_hidden(c) for _, c in code_cells)
@@ -308,8 +314,8 @@ def _narrative_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic
                 problems.append(_diag("chapter-missing-assertion", "narrative", rel, f"Chapter `{ch.title}` exports {pub_fns} without an assertion", cell=ch.cells[0], chapter=ch.title, hint="Add a focused assertion checking the chapter's central guarantee"))
     return problems
 
-# %% ../nbs/04_review.ipynb #7e08a2a5
-_MD_NB_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#\s]+\.ipynb)(?:#[^)]*)?\)")
+# %% #7e08a2a5
+_MD_NB_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#\s]+\.ipynb)(?:#[^)]*)?\)")  # chkstyle: ignore - Reference collection and reachability are read together before the architecture example.
 
 def _collect_project_refs(g: ProjectGraph) -> tuple[set, set, dict]:
     "Return `(all_code_refs, test_or_lesson_refs, class_members)` across notebooks and handwritten `.py`."
@@ -362,13 +368,25 @@ def _exercised_symbols(g: ProjectGraph, test_refs: set) -> set[str]:
                 stack.append(nxt)
     return exercised
 
-# %% ../nbs/04_review.ipynb #6a9a362d
+# %% #6a9a362d
+def _doc_ref_message(ref: str, g: ProjectGraph, known_mods: set, known_syms: set, known_classes: set, cls_members: dict):
+    if g.package and ref.startswith(g.package + "."):
+        parts = ref.split(".")
+        parent_mod = ".".join(parts[:-1])
+        valid = ref in known_mods or parts[-1] == "_modidx" or (parent_mod in g.mod_exports and parts[-1] in g.mod_exports[parent_mod])
+        if not valid: return f"Prose references unknown `{ref}`", "Verify the module or symbol name against the project graph"
+    elif "." in ref:
+        head, attr = ref.split(".", 1)
+        if "." not in attr and head in known_classes and attr not in cls_members.get(head, ()) and not attr.startswith("__") and attr not in known_syms:
+            return f"Prose references `{ref}` but `{head}` defines no `{attr}` member", "Update documentation to match current class attributes/methods"
+    return None
+
 def _stale_doc_problems(g: ProjectGraph, root: Path, cls_members: dict) -> list[Diagnostic]:
     problems, seen = [], set()
     known_mods = set(g.mod_to_nodes) | ({g.package} if g.package else set())
     known_syms = {s.name for s in g.symbols.values()} | {s.qualname for s in g.symbols.values()}
     known_classes = {s.name for s in g.symbols.values() if s.kind == "class"}
-    for rel, mod in g.modules.items():
+    for rel, mod in g.modules.items():  # chkstyle: ignore - Check links and symbol references together for each notebook.
         if not rel.endswith(".ipynb"): continue
         p = Path(mod.abs_path)
         if not p.is_file(): continue
@@ -386,23 +404,14 @@ def _stale_doc_problems(g: ProjectGraph, root: Path, cls_members: dict) -> list[
         for ref, cid, ch in g.doc_refs.get(rel, ()):
             key = (rel, cid, ref)
             if key in seen: continue
-            if g.package and ref.startswith(g.package + "."):
-                parts = ref.split(".")
-                parent_mod = ".".join(parts[:-1])
-                valid = ref in known_mods or parts[-1] == "_modidx" or (parent_mod in g.mod_exports and parts[-1] in g.mod_exports[parent_mod])
-                if not valid:
-                    seen.add(key)
-                    problems.append(Diagnostic("stale-doc-ref", "architecture", "warning", rel,
-                        f"Prose references unknown `{ref}`", cid, ch, 0, "Verify the module or symbol name against the project graph"))
-            elif "." in ref:
-                head, attr = ref.split(".", 1)
-                if "." not in attr and head in known_classes and attr not in cls_members.get(head, ()) and not attr.startswith("__") and attr not in known_syms:
-                    seen.add(key)
-                    problems.append(Diagnostic("stale-doc-ref", "architecture", "warning", rel,
-                        f"Prose references `{ref}` but `{head}` defines no `{attr}` member", cid, ch, 0, "Update documentation to match current class attributes/methods"))
+            finding = _doc_ref_message(ref, g, known_mods, known_syms, known_classes, cls_members)
+            if finding:
+                seen.add(key)
+                message, hint = finding
+                problems.append(Diagnostic("stale-doc-ref", "architecture", "warning", rel, message, cid, ch, 0, hint))
     return problems
 
-# %% ../nbs/04_review.ipynb #37aad987
+# %% #37aad987
 def _architecture_problems(g: ProjectGraph, root: Path, *, check_orphans: bool = True) -> list[Diagnostic]:
     problems = []
     for cyc in g.cycles:
@@ -443,7 +452,7 @@ def _architecture_problems(g: ProjectGraph, root: Path, *, check_orphans: bool =
                 f"Class `{cls_name}` is `@patch`-extended across {len(nbs)} notebooks ({', '.join(sorted(Path(n).name for n in nbs))})", hint="Document the full class API or consolidate closely related patches"))
     return problems + _stale_doc_problems(g, root, cls_members)
 
-# %% ../nbs/04_review.ipynb #3e10706d
+# %% #3e10706d
 _CELL_ID_TAG_RE = re.compile(r":cell\[([^\]]+)\]$")
 
 def _split_hint(text: str) -> tuple[str, str]:
@@ -464,8 +473,8 @@ def _run_chkstyle(nb_path: Path, rel: str, ch_map: dict[int, str], id_to_idx: di
         found.append(Diagnostic(rule, "style", "warning", rel, msg, cid, ch, int(lineno or 0), hint, "chkstyle"))
     return found
 
-# %% ../nbs/04_review.ipynb #d8ecc1c5
-def review_nb(
+# %% #d8ecc1c5
+def review_nb(  # chkstyle: ignore - Aggregate the independent checks before the complete review example.
     path: str | Path = ".",  # Notebook or directory to review
     *,
     include_style: bool = True,  # Include `chkstyle` code and baseline narrative findings

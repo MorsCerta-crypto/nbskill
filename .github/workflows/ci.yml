@@ -18,6 +18,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: AnswerDotAI/workflows/ship-ci@master
+        with:
+          skip-checkout: 'true'
+          fastship: ''
+          install: |
+            uv sync --locked
+            echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Style check (chkstyle)
-        run: chkstyle ship
+        run: .venv/bin/chkstyle ship

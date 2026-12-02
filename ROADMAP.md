@@ -9,5 +9,5 @@
 ## Guardrails
 
 - Keep notebook creation, editing, execution, and Python-to-notebook conversion deterministic, fast, and free of hidden side effects.
-- Every notebook in `nbs/` must pass `ship-test`, `chkstyle`, and `review_nb` without `#| hide` workarounds.
-- Keep generated Python in `nbskill/` strictly derived from `nbs/` via `ship-export`.
+- Every notebook in `ship/` must pass `ship-test`, `chkstyle`, and `review_nb` without `#| hide` workarounds.
+- Keep generated Python in `nbskill/` strictly derived from `ship/` via `ship-export`.

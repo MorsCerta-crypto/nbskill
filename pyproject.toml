@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 authors = [{name = "Konrad", email = "62557233+MorsCerta-crypto@users.noreply.github.com"}]
-keywords = ['fastship']
+keywords = ['fastship', 'notebooks']
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
@@ -57,14 +57,13 @@ math = "dollars"
 open-graph = true
 twitter-card = true
 toc = true
-ship-path = "nbs"
 toc-depth = 2
 nav-links = [
     {text = "Get started", href = "getting_started.html"},
     {text = "API", href = "work.html"},
     {text = "Documentation", href = "documentation.html"},
 ]
-exclude = ["_quarto.yml", "nbdev.yml", "sidebar.yml", "styles.css", "octavo.yml"]
+exclude = ["styles.css"]
 
 [dependency-groups]
 dev = [

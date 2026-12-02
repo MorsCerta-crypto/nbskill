@@ -34,7 +34,7 @@ Follow [Getting started](https://MorsCerta-crypto.github.io/nbskill/getting_star
 Map the notebooks in a repository and run a structural, state, narrative, and style review in two calls.
 
 ```python
-nbs_dir = Path("nbs") if Path("nbs").is_dir() else Path(".")
+nbs_dir = next((Path(d) for d in ("ship", "nbs") if Path(d).is_dir()), Path("."))
 arch = nb_arch(nbs_dir)
 project_map = nb_map(nbs_dir)
 report = review_nb(nbs_dir)
@@ -47,20 +47,20 @@ Architecture /private/tmp/nbskill-octavo (pkg=nbskill)
 Files: 7 library nbs, 1 unexported nbs, 1 handwritten .py, 1 test .py | 183 symbols, 708 edges
 
 God Hubs (highest fan-in / centrality):
-  - nbs/00_core.ipynb (in=6, out=0, L0): Core [nbskill.core]
-  - nbs/01_state.ipynb (in=4, out=1, L1): State and diffs [nbskill.state]
-  - nbs/02_graph.ipynb (in=3, out=1, L1): Project graph [nbskill.graph]
-  - nbs/03_context.ipynb (in=1, out=3, L2): Context search [nbskill.context]
-  - nbs/04_review.ipynb (in=1, out=3, L2): Structural and style review [nbskill.review]
-  - nbs/05_work.ipynb (in=1, out=2, L2): Creating, editing, and executing notebooks [nbskill.work]
+  - ship/00_core.ipynb (in=6, out=0, L0): Core [nbskill.core]
+  - ship/01_state.ipynb (in=4, out=1, L1): State and diffs [nbskill.state]
+  - ship/02_graph.ipynb (in=3, out=1, L1): Project graph [nbskill.graph]
+  - ship/03_context.ipynb (in=1, out=3, L2): Context search [nbskill.context]
+  - ship/04_review.ipynb (in=1, out=3, L2): Structural and style review [nbskill.review]
+  - ship/05_work.ipynb (in=1, out=2, L2): Creating, editing, and executing notebooks [nbskill.work]
 
 Entrypoints & Facades (highest fan-out):
-  - nbs/06_skill.ipynb (out=6, in=0, L3): nbskill Pyskill
-  - nbs/03_context.ipynb (out=3, in=1, L2): Context search
-  - nbs/04_review.ipynb (out=3, in=1, L2): Structural and style review
-  - nbs/05_work.ipynb (out=2, in=1, L2): Creating, editing, and executing notebooks
-  - nbs/01_state.ipynb (out=1, in=4, L1): State and diffs
-  - nbs/02_graph.ipynb (out=1, in=3, L1): Project graph
+  - ship/06_skill.ipynb (out=6, in=0, L3): nbskill Pyskill
+  - ship/03_context.ipynb (out=3, in=1, L2): Context search
+  - ship/04_review.ipynb (out=3, in=1, L2): Structural and style review
+  - ship/05_work.ipynb (out=2, in=1, L2): Creating, editing, and executing notebooks
+  - ship/01_state.ipynb (out=1, in=4, L1): State and diffs
+  - ship/02_graph.ipynb (out=1, in=3, L1): Project graph
 
 Subsystem Communities (1 shown, 1 standalone):
   - [0] Core (7 nbs, hub=00_core.ipynb) | key: cell_source, source_hash, cell_directives, strip_directives
@@ -71,7 +71,7 @@ Dependency Layers (foundation -> top):
   L2: 03_context.ipynb, 04_review.ipynb, 05_work.ipynb
   L3: 06_skill.ipynb
 
-Unexported notebooks (1): nbs/index.ipynb
+Unexported notebooks (1): ship/index.ipynb
 ```
 
 ## Public API

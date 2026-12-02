@@ -4,7 +4,7 @@ description: Build searchable HTML, Markdown, and agent documentation with Fasts
 order: -1
 ---
 
-nbskill uses [Fastship](https://ship.fast.ai/) to export, test, and document the notebooks in `nbs/`. Fastship combines the notebook workflow with the documentation renderer developed in Octavo. The site includes Pagefind search, symbol links, chapter navigation, Markdown copies, and documentation indexes for agents.
+nbskill uses [Fastship](https://ship.fast.ai/) to export, test, and document the notebooks in `ship/`. Fastship combines the notebook workflow with the documentation renderer developed in Octavo. The site includes Pagefind search, symbol links, chapter navigation, Markdown copies, and documentation indexes for agents.
 
 ## Build locally
 
@@ -55,8 +55,8 @@ Fastship supports callouts, tabs, cross references, diagrams, and directory sect
 
 ## Configure the site
 
-Packaging metadata and site settings live in `pyproject.toml`. `[tool.fastship]` sets `ship-path = "nbs"`, navigation links, table of contents depth, and notebook metadata to retain when cleaning. Fastship reads the title, description, repository, and documentation address from the package metadata.
+Packaging metadata and site settings live in `pyproject.toml`. `[tool.fastship]` sets navigation links, table of contents depth, and notebook metadata to retain when cleaning. Fastship reads the title, description, repository, and documentation address from the package metadata.
 
-The site uses Fastship's native theme and search. Notebook filenames and public page addresses remain stable. New notebooks can stay in `nbs/` alongside the existing sources.
+The site uses Fastship's native theme and search. Notebook filenames and public page addresses remain stable. Create new notebooks in `ship/` alongside the existing sources.
 
 Building the site does not deploy it. Serve `_docs/` with static hosting when publishing the documentation.

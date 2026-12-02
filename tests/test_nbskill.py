@@ -72,7 +72,7 @@ def test_edit_and_exec_track_freshness_and_reject_bad_edits(tmp_path):
 def test_install_skill_and_repository_self_review(tmp_path):
     first, second = install_skill(tmp_path), install_skill(tmp_path)
     assert (first["status"], second["status"]) == ("written", "unchanged")
-    repo_nbs = Path(__file__).resolve().parents[1] / "nbs"
+    repo_nbs = Path(__file__).resolve().parents[1] / "ship"
     rep = nbs.review_nb(repo_nbs, include_style=True)
     assert rep.diagnostics == [], str(rep)
 
@@ -155,7 +155,7 @@ def test_create_nb_and_exec_nb_saves_and_returns_outputs(tmp_path):
 def test_py_to_nb_converts_module_sections_percent_and_guards_generated(tmp_path):
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "shop"\n')
     (tmp_path / "shop").mkdir()
-    (tmp_path / "nbs").mkdir()
+    (tmp_path / "ship").mkdir()
     (tmp_path / "shop/__init__.py").write_text("")
     (tmp_path / "shop/rates.py").write_text("TAX = 0.2\n")
     py_mod = tmp_path / "shop/billing.py"
@@ -173,7 +173,7 @@ def test_py_to_nb_converts_module_sections_percent_and_guards_generated(tmp_path
     )
     res = nbs.py_to_nb(py_mod)
     nb_path = Path(res.path)
-    assert nb_path == tmp_path / "nbs/billing.ipynb"
+    assert nb_path == tmp_path / "ship/billing.ipynb"
     assert res.default_exp == "billing"
     assert res.chapters == ["Setup", "internal_only", "gross", "Entry point"]
     nb = read_nb(nb_path)

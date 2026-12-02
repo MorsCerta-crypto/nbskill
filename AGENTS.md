@@ -11,9 +11,9 @@ This is an nbdev notebook-source repository. Edit notebooks in `nbs/`, never gen
 <!-- ease-workflow:start -->
 ## Verbindlicher Entwicklungsprozess
 
-Es gilt die gemeinsame Regel in [WORKFLOW.md](WORKFLOW.md). Die zentrale Quelle liegt in ease-ws/WORKFLOW.md. Projektspezifische Kommandos stehen in [DEV.md](DEV.md).
+Es gilt die gemeinsame Regel in [WORKFLOW.md](WORKFLOW.md). Die zentrale Quelle liegt in `ease-ws/WORKFLOW.md`, die zentrale Entwicklungsanleitung (`fastship`, `chkstyle`, `fastfmt`, `solvegcp`) in `ease-ws/DEV.md`. Projektspezifische Besonderheiten stehen in [DEV.md](DEV.md).
 
-Von `main` auf einem Arbeitsbranch entwickeln, lokal prüfen und mit dem Workspace-Werkzeug `ease-pr` per Pull Request und Squash-Merge nach `main` integrieren. Fastship bleibt das Release-Werkzeug. Die Projektprüfungen und die Notebookquellen sind verbindlich. Offene Dateien, ungemergte Branches und Worktrees bis zur Übernahme oder Sicherung erhalten.
+Von `main` auf einem Arbeitsbranch entwickeln, lokal mit `fastship` (`ship-prepare` + `chkstyle`, bei Rust `fastfmt --check`) prüfen und sauber nach `main` integrieren. Gemeinsame GitHub Actions werden zentral in `MorsCerta-crypto/ease-workflows` verwaltet. Offene Dateien, ungemergte Branches und Worktrees bis zur Übernahme oder Sicherung erhalten.
 
 Lokale Branch-Guards mit `python3 .github/workflow_guard.py install` aktivieren. Bestehende projektspezifische Hooks bleiben erhalten. Bei Produkten verwaltet rsc die Deploymentreferenzen.
 <!-- ease-workflow:end -->

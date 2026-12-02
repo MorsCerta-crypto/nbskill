@@ -1,4 +1,4 @@
-"""Central notebook creation, editing, execution, context search, and nbdev review for AI coding agents
+"""Central notebook creation, editing, execution, context search, and Fastship review for AI coding agents
 
 `nbskill` is a central Python library and Pyskill for working with Jupyter and nbdev notebooks: converting Python files into structured notebooks, creating and editing cells atomically, executing notebooks with saved and immediately visible outputs, exploring project architecture, and running honest structural and style reviews.
 
@@ -42,10 +42,6 @@ nbskill = { git = "https://github.com/MorsCerta-crypto/nbskill.git", tag = "v0.0
 - `03_context.ipynb`: `nb_map`, `chapter_context`, graph-backed `symbol_context`, and `search_nb`.
 - `04_review.ipynb`: structural, state, narrative, architecture, hide-balance, and `chkstyle` diagnostics.
 - `05_work.ipynb`: `create_nb`, `py_to_nb`, `py_to_cells`, `edit_nb`, `exec_nb`, and `install_skill`.
-- `06_skill.ipynb`: `nbskill.skill` Pyskill entry point and authoring contract.
-
-Modules:
-
-- `nbskill.skill`: Use `nbskill.skill` as the central tool for creating, converting, editing, executing, understanding, and reviewing Jupyter/nbdev notebooks (`from nbskill.skill import *`)."""
+- `06_skill.ipynb`: `nbskill.skill` Pyskill entry point and authoring contract."""
 
 __version__ = "0.0.26"

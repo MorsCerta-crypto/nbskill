@@ -1,9 +1,0 @@
-#!/bin/sh
-# Generated from ease-ws/scripts/project_policy.py
-set -eu
-cd "$(git rev-parse --show-toplevel)"
-unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
-for var in $(git rev-parse --local-env-vars); do [ "$var" = GIT_INDEX_FILE ] || unset "$var"; done
-uv run --locked chkstyle ship
-uv run --locked ship-export
-git diff --exit-code -- nbskill

@@ -9,11 +9,7 @@ This is a Fastship notebook-source repository. Edit notebooks in `ship/`, never 
 - After editing notebooks: run `uv run ship-export`, `uv run ship-readme` (if `ship/index.ipynb` changed), `uv run ship-test`, and `uv run python -c "from nbskill.review import check_nb; raise SystemExit(check_nb('ship'))"`.
 
 <!-- ease-workflow:start -->
-## Verbindlicher Entwicklungsprozess
+## Entwicklungsprozess
 
-Es gilt die gemeinsame Regel in [WORKFLOW.md](WORKFLOW.md). Die zentrale Quelle liegt in `ease-ws/WORKFLOW.md`, die zentrale Entwicklungsanleitung (`fastship`, `chkstyle`, `fastfmt`, `solvegcp`) in `ease-ws/DEV.md`. Projektspezifische Besonderheiten stehen in [DEV.md](DEV.md).
-
-Von `main` auf einem Arbeitsbranch entwickeln, lokal mit `fastship` (`ship-prepare` + `chkstyle`, bei Rust `fastfmt --check`) prüfen und sauber nach `main` integrieren. Gemeinsame GitHub Actions werden zentral in `MorsCerta-crypto/ease-workflows` verwaltet. Offene Dateien, ungemergte Branches und Worktrees bis zur Übernahme oder Sicherung erhalten.
-
-Lokale Branch-Guards mit `python3 .github/workflow_guard.py install` aktivieren. Bestehende projektspezifische Hooks bleiben erhalten. Bei Produkten verwaltet rsc die Deploymentreferenzen.
+Es gelten der zentrale Entwicklungsprozess (`ease-ws/WORKFLOW.md`) und die Entwicklungsanleitung (`ease-ws/DEV.md`). Von `main` auf einem Arbeitsbranch entwickeln, lokal mit `fastship` (`ship-prepare` und `chkstyle`, bei Rust `cargo-fastfmt --check`) prüfen und sauber nach `main` integrieren. Branch- und Tag-Schutz läuft über GitHub Rulesets; gemeinsame Workflows liegen in `MorsCerta-crypto/ease-workflows` beziehungsweise `AnswerDotAI/workflows`.
 <!-- ease-workflow:end -->

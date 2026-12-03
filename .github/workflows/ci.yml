@@ -1,7 +1,7 @@
 name: CI
 'on':
   pull_request:
-    branches: [main]
+    branches: [development, main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -14,40 +14,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  fast-check:
+  ci:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
-
-      - name: Policy check
-        run: python3 .github/workflow_guard.py check
-
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: AnswerDotAI/workflows/ship-ci@master
         with:
-          version: '0.13.10'
-          python-version: '3.13'
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-
-      - name: Sync locked dependencies
-        run: uv sync --locked
-
-      - name: Style check
-        run: .venv/bin/chkstyle nbs
-
-      - name: Verify clean nbdev export
-        run: |
-          .venv/bin/nbdev-export
-          git diff --exit-code
-
-      - name: Run tests
-        run: |
-          .venv/bin/pytest -q
-          .venv/bin/nbdev-test
-
-      - name: Build Octavo documentation
-        run: .venv/bin/nbdev-docs
+          skip-checkout: 'true'
+          fastship: ''
+          install: |
+            uv sync --locked
+            echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Style check (chkstyle)
+        run: .venv/bin/chkstyle ship
+      - name: Build Fastship documentation
+        run: .venv/bin/ship-docs --strict

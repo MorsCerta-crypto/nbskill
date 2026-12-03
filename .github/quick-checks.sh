@@ -14,4 +14,4 @@ if lock.is_file():
                 raise SystemExit(f'Forbidden external local source in uv.lock: {pkg["name"]} ({key}={val})')
 PY
 uv run --no-project --python 3.13 python -m compileall -q nbskill tests
-uv run --no-project --python 3.13 --with 'fastaistyle @ git+https://github.com/AnswerDotAI/fastaistyle@1d40ae72569b68d56187e441ac46cceb8f6053ce' chkstyle nbs
+uv run --no-project --python 3.13 --with 'fastaistyle @ git+https://github.com/AnswerDotAI/fastaistyle@1d40ae72569b68d56187e441ac46cceb8f6053ce' chkstyle ship

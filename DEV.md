@@ -1,30 +1,17 @@
 # Development and releases
 
-Develop on `pr/<description>` from `main`, run the local checks, merge locally with `--no-ff` into `main`, and push `main` directly to `origin`. Release from clean, verified `main` via Fastship (`ship-release`), which pushes the `v<version>` tag so `package-release.yml` builds and publishes the GitHub release.
+Develop on `pr/<description>` from `main`, run the local checks, and use the workspace tool `ease-pr` to open a pull request, squash-merge it into `main`, and clean the verified branch. Release from clean, verified `main` via Fastship (`ship-release`), which pushes the `v<version>` tag so `package-release.yml` builds and publishes the GitHub release.
 
 See [DEVELOPMENT.md](DEVELOPMENT.md) for setup, tests, and releases and [WORKFLOW.md](WORKFLOW.md) for the shared policy.
 
 <!-- ease-dev:start -->
 ## Gemeinsamer Entwicklungsablauf
 
-Neue Arbeit beginnt auf einem `pr/<beschreibung>`-Branch vom aktuellen `main`. Führe im Projekt die Pflichtprüfungen aus, übernimm den geprüften Stand lokal linear per Fast-Forward ohne Merge-Commit nach `main` (falls `main` inzwischen fortgeschritten ist, den Arbeitsbranch zuvor mit `git rebase main` aktualisieren) und pushe `main` direkt nach `origin`.
+Neue Arbeit beginnt auf einem `pr/<beschreibung>`-Branch vom aktuellen `main`. Die vollständige Entwicklungsanleitung für `fastws`, `fastship`, `chkstyle`/`fastfmt`, zentrale Workflows (`MorsCerta-crypto/ease-workflows`) und GCP-Diagnose (`solvegcp`) liegt zentral in `ease-ws/DEV.md`.
 
-```sh
-git switch main
-git pull --ff-only origin main
-git merge --ff-only pr/<beschreibung>
-git push origin main
-git branch -d pr/<beschreibung>
-```
-
-Die lokalen Pre-Commit- und Pre-Push-Hooks prüfen den Stand vor Commit und Push. `main` bleibt auf GitHub gegen Löschen und Force-Push geschützt.
-
-### Workspace (`fastws`) und Releases (`fastship`)
-
-- **Workspace-Werkzeuge (aus `ease-ws`):** `make releases` (`ws-releases`) zeigt unveröffentlichte Bibliotheks-Commits, `make dev-link REPO=<projekt>` / `make dev-unlink REPO=<projekt>` verknüpft lokale Bibliotheken editierbar ohne Änderung an `uv.lock`, und `make bump` aktualisiert Abhängigkeiten lokal in isolierten `.worktrees/`.
-- **Releases mit Fastship (aus sauberem, geprüftem `main`):**
-  - Tag-gesteuerte Bibliotheks- und Produkt-Releases mit `[tool.fastship] release = "tag"`: `ship-release` erstellt und pusht `v<version>` (CI baut und veröffentlicht die Artefakte) und hebt danach lokal die nächste Entwicklungsversion an.
-  - Changelog-geführte GitHub-Releases direkt aus `main`: `ship-gh`.
+- **Notebook- und Python-Projekte (`fastship`):** Notebooks unter `ship/` pflegen (`ship-watch` beim Entwickeln), vor Commit/Merge `uv run ship-prepare` (`ship-export` + `ship-test` + `ship-clean`) und `uv run chkstyle` ausführen.
+- **Rust-Projekte:** `uvx --from 'fastfmt>=0.1.9' fastfmt --check` sowie `cargo test --locked`.
+- **Releases mit Fastship (aus sauberem, geprüftem `main`):** `ship-release` (mit `[tool.fastship] release = "tag"`) erstellt und pusht `v<version>`; die zentralen Workflows in `MorsCerta-crypto/ease-workflows` bauen und veröffentlichen beziehungsweise starten das Produktions-Handoff.
 
 Bei Anwendungen startet der erfolgreiche `main`-Lauf die eingerichtete Entwicklungsfreigabe; ein Release-Tag beantragt die Produktionsfreigabe für den erprobten Kandidaten. Bei Bibliotheken startet der Release-Tag die Paketveröffentlichung. Die gemeinsame Regel steht in [WORKFLOW.md](WORKFLOW.md).
 <!-- ease-dev:end -->

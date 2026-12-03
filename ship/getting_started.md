@@ -92,4 +92,4 @@ report
 
 A successful execution and a clean review answer different questions. Execution exercises the selected code. Review also checks notebook structure and the explanation around it. [State and diffs](01_state.ipynb) explains execution evidence; [Structural and style review](04_review.ipynb) explains diagnostics.
 
-For a library notebook with `#| default_exp` and exported definitions, regenerate the Python package with `nbdev-export`. Review the notebook source diff with `diff_nb`, then build the documentation using the [Octavo workflow](documentation.md).
+For a library notebook with `#| default_exp` and exported definitions, regenerate the Python package with `ship-export`. Review the notebook source diff with `diff_nb`, then build the documentation using the [Fastship workflow](documentation.md).

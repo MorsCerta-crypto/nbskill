@@ -235,5 +235,4 @@ docs = { 'Docs': [ ( 'Getting started',
             'nbskill.graph',
             'nbskill.context',
             'nbskill.review',
-            'nbskill.work',
-            'nbskill.skill']}
+            'nbskill.work']}

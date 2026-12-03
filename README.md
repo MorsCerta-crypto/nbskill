@@ -43,8 +43,8 @@ arch
 ```
 
 ```text
-Architecture /private/tmp/nbskill-octavo (pkg=nbskill)
-Files: 7 library nbs, 1 unexported nbs, 1 handwritten .py, 1 test .py | 183 symbols, 708 edges
+Architecture /Users/macbook/Projects/ease-worktrees/pure-python-skill/nbskill (pkg=nbskill)
+Files: 6 library nbs, 1 unexported nbs, 2 handwritten .py, 1 test .py | 183 symbols, 680 edges
 
 God Hubs (highest fan-in / centrality):
   - ship/00_core.ipynb (in=6, out=0, L0): Core [nbskill.core]
@@ -55,7 +55,7 @@ God Hubs (highest fan-in / centrality):
   - ship/05_work.ipynb (in=1, out=2, L2): Creating, editing, and executing notebooks [nbskill.work]
 
 Entrypoints & Facades (highest fan-out):
-  - ship/06_skill.ipynb (out=6, in=0, L3): nbskill Pyskill
+  - nbskill/skill.py (out=6, in=0, L3): skill
   - ship/03_context.ipynb (out=3, in=1, L2): Context search
   - ship/04_review.ipynb (out=3, in=1, L2): Structural and style review
   - ship/05_work.ipynb (out=2, in=1, L2): Creating, editing, and executing notebooks
@@ -63,13 +63,12 @@ Entrypoints & Facades (highest fan-out):
   - ship/02_graph.ipynb (out=1, in=3, L1): Project graph
 
 Subsystem Communities (1 shown, 1 standalone):
-  - [0] Core (7 nbs, hub=00_core.ipynb) | key: cell_source, source_hash, cell_directives, strip_directives
+  - [0] Core (6 nbs, hub=00_core.ipynb) | key: cell_source, source_hash, cell_directives, strip_directives
 
 Dependency Layers (foundation -> top):
   L0: 00_core.ipynb
   L1: 01_state.ipynb, 02_graph.ipynb
   L2: 03_context.ipynb, 04_review.ipynb, 05_work.ipynb
-  L3: 06_skill.ipynb
 
 Unexported notebooks (1): ship/index.ipynb
 ```
@@ -104,4 +103,4 @@ Unexported notebooks (1): ship/index.ipynb
 - `03_context.ipynb`: [`nb_map`](https://MorsCerta-crypto.github.io/nbskill/context.html#nb_map), [`chapter_context`](https://MorsCerta-crypto.github.io/nbskill/context.html#chapter_context), graph-backed [`symbol_context`](https://MorsCerta-crypto.github.io/nbskill/context.html#symbol_context), and [`search_nb`](https://MorsCerta-crypto.github.io/nbskill/context.html#search_nb).
 - `04_review.ipynb`: structural, state, narrative, architecture, hide-balance, and `chkstyle` diagnostics.
 - `05_work.ipynb`: [`create_nb`](https://MorsCerta-crypto.github.io/nbskill/work.html#create_nb), [`py_to_nb`](https://MorsCerta-crypto.github.io/nbskill/work.html#py_to_nb), [`py_to_cells`](https://MorsCerta-crypto.github.io/nbskill/work.html#py_to_cells), [`edit_nb`](https://MorsCerta-crypto.github.io/nbskill/work.html#edit_nb), [`exec_nb`](https://MorsCerta-crypto.github.io/nbskill/work.html#exec_nb), and [`install_skill`](https://MorsCerta-crypto.github.io/nbskill/work.html#install_skill).
-- `06_skill.ipynb`: `nbskill.skill` Pyskill entry point and authoring contract.
+- `nbskill/skill.py`: pure-Python `nbskill.skill` Pyskill entry point and authoring contract.

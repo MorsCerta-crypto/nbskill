@@ -19,7 +19,7 @@ uv run --locked ship-docs --strict
 
 `ship-export` regenerates the Python package, symbol index, and README from notebook sources. `ship-test` runs notebook lessons and the Python test suite once. `ship-docs --strict` builds the site and reports broken local links as errors.
 
-The site is written to `_docs/`. Each source page has an HTML version and a Markdown copy. Fastship also generates the Pagefind index, sitemap, `llms.txt`, and companion documentation indexes. Treat `_docs/` as generated output.
+The site is written to `_docs/`. Each source page has an HTML version and a Markdown copy. Fastship also generates the Pagefind index, sitemap, and `llms.txt`. Treat `_docs/` as generated output.
 
 ## Preview changes
 

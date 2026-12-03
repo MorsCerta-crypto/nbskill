@@ -4,15 +4,9 @@ default_stages: [pre-commit]
 repos:
   - repo: local
     hooks:
-      - id: pytest
-        name: Python tests
-        entry: uv run --locked pytest -q
-        language: system
-        pass_filenames: false
-        always_run: true
-      - id: nbdev-test
-        name: Notebook tests
-        entry: uv run --locked nbdev-test --n-workers 0 --pause 1
+      - id: ship-test
+        name: Notebook and Python tests
+        entry: uv run --locked ship-test
         language: system
         pass_filenames: false
         always_run: true

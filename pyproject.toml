@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Central notebook creation, editing, execution, context search, and Fastship review for AI coding agents"
 readme = "README.md"
 requires-python = ">=3.12"
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
 authors = [{name = "Konrad", email = "62557233+MorsCerta-crypto@users.noreply.github.com"}]
 keywords = ['fastship', 'notebooks']
 classifiers = [
@@ -17,9 +17,9 @@ classifiers = [
 ]
 dependencies = [
     "execnb>=0.4.1",
-    "fastaistyle>=0.0.21",
+    "fastaistyle>=0.0.23",
     "fastcore>=2.3.13",
-    "fastship>=0.1.24",
+    "fastship>=0.1.25",
     "pyskills>=0.0.45",
 ]
 
@@ -30,12 +30,11 @@ Documentation = "https://MorsCerta-crypto.github.io/nbskill/"
 [project.scripts]
 install_nbskill = "nbskill.work:install_skill_cli"
 
-[project.entry-points.fastship]
-nbskill = "nbskill._modidx:d"
-
 [project.entry-points.pyskills]
 "nbskill.skill" = "nbskill.skill"
 
+[project.entry-points.fastship]
+nbskill = "nbskill._modidx:d"
 [tool.setuptools.dynamic]
 version = {attr = "nbskill.__version__"}
 
@@ -52,13 +51,21 @@ workflow = "native"
 [tool.fastship]
 branch = "main"
 release = "tag"
-allowed_metadata_keys = ["nbskill"]
-jupyter_hooks = true
-allowed_cell_metadata_keys = ["nbskill"]
+allowed-metadata-keys = ["nbskill"]
+allowed-cell-metadata-keys = ["nbskill"]
+math = "dollars"
+open-graph = true
+twitter-card = true
+toc = true
+toc-depth = 2
+nav-links = [
+    {text = "Get started", href = "getting_started.html"},
+    {text = "API", href = "work.html"},
+    {text = "Documentation", href = "documentation.html"},
+]
 
 [dependency-groups]
 dev = [
-    "fastship>=0.1.24",
     "ipykernel>=7.4.0",
     "jupyter>=1.1.1",
     "pre-commit>=4.7.0",
@@ -66,11 +73,8 @@ dev = [
 ]
 
 [tool.chkstyle]
+# Fastship regenerates this symbol index; its formatting is not maintained by hand.
 skip_paths = ["nbskill/_modidx.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-[tool.uv.sources]
-# Retain the notebook-compatible checker until its newer style rules are adopted.
-fastaistyle = { git = "https://github.com/AnswerDotAI/fastaistyle", rev = "1d40ae72569b68d56187e441ac46cceb8f6053ce" }

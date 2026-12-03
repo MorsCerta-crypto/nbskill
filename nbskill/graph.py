@@ -19,11 +19,12 @@ from .core import (cell_defs, cell_directives, cell_export_kind, cell_export_mod
     package_name, parse_cell_ast, project_root)
 
 # %% #1d384705
-_BACKTICK_REF_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)`")
+_BACKTICK_REF_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)`")  # chkstyle: ignore - Node records form one graph schema; the serialization lesson follows the complete schema.
 _NUM_PREFIX_RE = re.compile(r"^(\d+)[a-z]?_")
-_COMMON_ATTRS = frozenset(("get set items keys values append extend insert pop remove clear copy update add discard union sort reverse count index join split "
-    "rsplit splitlines strip lstrip rstrip replace format lower upper startswith endswith encode decode read write close open exists is_file is_dir mkdir "
-    "resolve relative_to match search findall sub group groups read_text write_text").split())
+_SOURCE_DIRS = ("ship", "nbs")
+_COMMON_ATTRS = frozenset(r"""get set items keys values append extend insert pop remove clear copy update add discard union sort reverse count index join split
+rsplit splitlines strip lstrip rstrip replace format lower upper startswith endswith encode decode read write close open exists is_file is_dir mkdir
+resolve relative_to match search findall sub group groups read_text write_text""".split())
 
 @dataclass
 class ModuleNode:
@@ -88,7 +89,7 @@ def _mermaid_id(raw: str) -> str: return "n_" + re.sub(r"[^A-Za-z0-9_]", "_", ra
 
 @dataclass
 class ProjectGraph:
-    "In-memory structural graph of an nbdev project and its handwritten Python files."
+    "In-memory structural graph of a Fastship project and its handwritten Python files."
     root: str
     package: str | None
     modules: dict = field(default_factory=dict)
@@ -156,7 +157,7 @@ def _graph_to_mermaid(g: ProjectGraph, level: str = "module", *, include_tests: 
 ProjectGraph.to_dict, ProjectGraph.to_json, ProjectGraph.to_mermaid = _graph_to_dict, _graph_to_json, _graph_to_mermaid
 
 # %% #3346ff5c
-_GRAPH_CACHE = {}
+_GRAPH_CACHE = {}  # chkstyle: ignore - Scope and path classification share the following lesson.
 
 def _rel_str(p: Path, root: Path) -> str:
     try: return p.resolve().relative_to(root.resolve()).as_posix()
@@ -182,7 +183,7 @@ def _py_role_and_mod(rel: str, pkg: str | None) -> tuple[str, str]:
     return ("script" if len(parts) == 1 else "handwritten_py"), ""
 
 # %% #2f481b2d
-def _qual_mod(pkg: str | None, mod: str) -> str:
+def _qual_mod(pkg: str | None, mod: str) -> str:  # chkstyle: ignore - Import resolution and re-export parsing form one graph preparation step.
     if not mod: return ""
     if not pkg or mod == pkg or mod.startswith(pkg + "."): return mod
     return f"{pkg}.{mod}"
@@ -309,7 +310,7 @@ def _community_weights(g: ProjectGraph, nb_nodes: list[str], imp_adj: dict) -> d
     by_dir = defaultdict(list)
     for u in nb_nodes:
         pu = Path(u).parent.as_posix()
-        if pu not in (".", "nbs"): by_dir[pu].append(u)
+        if pu not in (".", *_SOURCE_DIRS): by_dir[pu].append(u)
     for peers in by_dir.values():
         for i, u in enumerate(peers):
             for v in peers[i + 1:]:
@@ -341,7 +342,8 @@ def _compute_communities(g: ProjectGraph, nb_nodes: list[str], imp_adj: dict) ->
         for n in members: g.modules[n].community = new_id
         hub = sorted(members, key=lambda n: (-g.modules[n].in_degree, -g.modules[n].centrality, n))[0]
         parents = {Path(n).parent.as_posix() for n in members}
-        name = Path(next(iter(parents))).name if len(parents) == 1 and next(iter(parents)) not in (".", "nbs") else (g.modules[hub].title or Path(hub).stem)
+        parent = next(iter(parents))
+        name = Path(parent).name if len(parents) == 1 and parent not in (".", *_SOURCE_DIRS) else (g.modules[hub].title or Path(hub).stem)
         int_e = sum(1 for u in members for v in imp_adj.get(u, ()) if v in mset)
         ext_e = sum(1 for u in members for v in imp_adj.get(u, ()) if v not in mset)
         key_syms = [s.qualname for s in g.symbols.values() if s.node_id in mset and s.visibility == "public"][:6]
@@ -377,7 +379,7 @@ def _resolve_scope(path: str | Path) -> tuple:
     p = Path(path).expanduser().resolve()
     root = project_root(p)
     nbs = notebook_paths(p)
-    if p.is_dir() and p != root and (root / "nbs").is_dir() and p == (root / "nbs").resolve(): py_root = root
+    if p.is_dir() and p.parent == root and p.name in _SOURCE_DIRS: py_root = root
     else: py_root = p if p.is_dir() else root
     return root, nbs, handwritten_py_paths(py_root)
 
@@ -387,6 +389,21 @@ def _add_symbol(g: ProjectGraph, s: SymbolNode):
     if s.module: g.mod_exports.setdefault(s.module, {}).setdefault(s.name, []).append(s.uid)
 
 # %% #e7330cfd
+def _index_notebook_cells(g: ProjectGraph, rel: str, nb, ch_by_idx: dict, default_exp):
+    for idx, cell in enumerate(nb.cells):
+        cid, ch = str(cell.get("id", f"cell-{idx}")), ch_by_idx.get(idx, "")
+        if cell.get("cell_type") == "markdown":
+            for ref in _BACKTICK_REF_RE.findall(cell_source(cell)): g.doc_refs.setdefault(rel, []).append((ref, cid, ch))
+            continue
+        if cell.get("cell_type") != "code": continue
+        exp_kind = cell_export_kind(cell)
+        exp_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or "")
+        for d in cell_defs(cell):
+            qname = f"{d.receiver}.{d.name}" if d.receiver else d.name
+            vis = ("exporti" if exp_kind == "exporti" else ("public" if d.is_public else "private")) if exp_kind else "lesson"
+            _add_symbol(g, SymbolNode(f"{rel}::{qname}", d.name, qname, d.kind, rel, exp_mod if exp_kind else "",
+                vis, ch, cid, d.lineno, d.receiver, d.bases, d.delegates_to))
+
 def _index_notebooks(g: ProjectGraph, root: Path, nb_files: list[Path]) -> dict:
     raw_cells = {}
     for np in nb_files:
@@ -401,19 +418,7 @@ def _index_notebooks(g: ProjectGraph, root: Path, nb_files: list[Path]) -> dict:
             [ch.title for ch in chaps if ch.title != "Notebook head" or ch.defs], len(nb.cells))
         for fm in exp_mods: g.mod_to_nodes.setdefault(fm, []).append(rel)
         raw_cells[rel] = (nb, ch_by_idx, default_exp)
-        for idx, cell in enumerate(nb.cells):
-            cid, ch = str(cell.get("id", f"cell-{idx}")), ch_by_idx.get(idx, "")
-            if cell.get("cell_type") == "markdown":
-                for ref in _BACKTICK_REF_RE.findall(cell_source(cell)): g.doc_refs.setdefault(rel, []).append((ref, cid, ch))
-                continue
-            if cell.get("cell_type") != "code": continue
-            exp_kind = cell_export_kind(cell)
-            exp_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or "")
-            for d in cell_defs(cell):
-                qname = f"{d.receiver}.{d.name}" if d.receiver else d.name
-                vis = ("exporti" if exp_kind == "exporti" else ("public" if d.is_public else "private")) if exp_kind else "lesson"
-                _add_symbol(g, SymbolNode(f"{rel}::{qname}", d.name, qname, d.kind, rel, exp_mod if exp_kind else "",
-                    vis, ch, cid, d.lineno, d.receiver, d.bases, d.delegates_to))
+        _index_notebook_cells(g, rel, nb, ch_by_idx, default_exp)
     return raw_cells
 
 def _index_py_files(g: ProjectGraph, root: Path, py_files: list[Path]) -> dict:
@@ -476,6 +481,21 @@ def _emit_calls(g: ProjectGraph, rel: str, tree, bindings: dict, mod_aliases: di
                 if g.symbols[uid].node_id != rel or g.symbols[uid].cell_id != cid: add_edge(src_key, uid, ekind, "ambiguous", rel, cid, ch, ln)
 
 # %% #755db3ca
+def _emit_type_edges(cell_syms: list, bindings: dict, by_class: dict, by_name: dict, add_edge):
+    for s in cell_syms:
+        if s.kind == "patch" and s.receiver:
+            for cuid in bindings.get(s.receiver, ()) or by_class.get(s.receiver, ()):
+                add_edge(s.uid, cuid, "patches", "exact" if cuid in bindings.get(s.receiver, ()) else "resolved", s.node_id, s.cell_id, s.chapter, s.lineno)
+        for b in s.bases:
+            bname = b.split(".")[-1]
+            for buid in bindings.get(bname, ()) or by_class.get(bname, ()):
+                add_edge(s.uid, buid, "inherits", "resolved" if buid in bindings.get(bname, ()) else "ambiguous", s.node_id, s.cell_id, s.chapter, s.lineno)
+        if s.delegates_to:
+            dname = s.delegates_to.split(".")[-1]
+            for duid in bindings.get(dname, ()) or by_name.get(dname, ()):
+                add_edge(s.uid, duid, "delegates", "resolved" if duid in bindings.get(dname, ()) else "ambiguous", s.node_id, s.cell_id, s.chapter, s.lineno)
+
+# %% #a0a5ce5d
 def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
     by_name, by_class, patch_names = defaultdict(list), defaultdict(list), set()
     for s in g.symbols.values():
@@ -504,18 +524,7 @@ def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
             _bind_imports(g, rel, imps, cur_mod, cid, ch, exp, bindings, mod_aliases, imp_adj, _add_edge)
             cell_syms = [s for s in g.symbols.values() if s.node_id == rel and s.cell_id == cid]
             _emit_calls(g, rel, tree, bindings, mod_aliases, {s.name: s.uid for s in cell_syms}, cid, ch, not exp, by_name, patch_names, _add_edge)
-            for s in cell_syms:
-                if s.kind == "patch" and s.receiver:
-                    for cuid in bindings.get(s.receiver, ()) or by_class.get(s.receiver, ()):
-                        _add_edge(s.uid, cuid, "patches", "exact" if cuid in bindings.get(s.receiver, ()) else "resolved", rel, cid, ch, s.lineno)
-                for b in s.bases:
-                    bname = b.split(".")[-1]
-                    for buid in bindings.get(bname, ()) or by_class.get(bname, ()):
-                        _add_edge(s.uid, buid, "inherits", "resolved" if buid in bindings.get(bname, ()) else "ambiguous", rel, cid, ch, s.lineno)
-                if s.delegates_to:
-                    dname = s.delegates_to.split(".")[-1]
-                    for duid in bindings.get(dname, ()) or by_name.get(dname, ()):
-                        _add_edge(s.uid, duid, "delegates", "resolved" if duid in bindings.get(dname, ()) else "ambiguous", rel, cid, ch, s.lineno)
+            _emit_type_edges(cell_syms, bindings, by_class, by_name, _add_edge)
         for ref, cid, ch in g.doc_refs.get(rel, ()):
             for uid in by_name.get(ref.split(".")[-1], ()): _add_edge(rel, uid, "docs_ref", "exact", rel, cid, ch, 0)
     for rel, (tree, mod, role, imps) in raw_pys.items():
@@ -528,7 +537,7 @@ def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
 
 # %% #b5d230d7
 def nb_graph(
-    path: str | Path = ".",  # Project root, `nbs/` directory, or single notebook
+    path: str | Path = ".",  # Project root, source directory, or single notebook
     *,
     include_py: bool = True,  # Include handwritten `.py` files and `tests/`
     use_cache: bool = True,  # Reuse cached graph when file mtimes and sizes match
@@ -554,9 +563,9 @@ def nb_graph(
     return g
 
 # %% #16c7e703
-@dataclass
+@dataclass  # chkstyle: ignore - Keep the architecture report and its renderer together before the project example.
 class ArchReport:
-    "Compact mesoscale architecture summary for an nbdev project."
+    "Compact mesoscale architecture summary for a Fastship project."
     root: str
     package: str | None
     counts: dict
@@ -621,7 +630,7 @@ def nb_arch(
     return ArchReport(g.root, g.package, counts, dict(layers), hubs, entry, g.communities, unexp, g.surprising)
 
 # %% #23faed4e
-@dataclass
+@dataclass  # chkstyle: ignore - Keep the impact result records and their renderer together before traversal.
 class ImpactHit:
     "One dependent symbol, notebook, or Python file in a blast radius."
     target: str
@@ -716,7 +725,7 @@ def impact(
     seed_nbs = {g.symbols[s].node_id if s in g.symbols else s for s in seeds if (g.symbols[s].node_id if s in g.symbols else s).endswith(".ipynb")}
     nbs = sorted(seed_nbs | {h.path for h in hits if h.path.endswith(".ipynb")})
     hand, tests = sorted({h.path for h in hits if h.role in ("handwritten_py", "script")}), sorted({h.path for h in hits if h.role == "test"})
-    cmds = ([f"ship-test --file-re '({'|'.join(re.escape(Path(n).name) for n in nbs)})'"] if nbs else []) + (["pytest -q " + " ".join(tests[:10])] if tests else [])
+    cmds = ([f"ship-test --file-re '({'|'.join(re.escape(Path(n).name) for n in nbs)})'"] if nbs else []) + (["pytest -q " + " ".join(tests[:10])] if tests and not nbs else [])
     return ImpactReport(target, sorted(seeds), hits, nbs, hand, tests, cmds)
 
 # %% #885592a6

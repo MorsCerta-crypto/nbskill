@@ -1,6 +1,6 @@
 """Central notebook creation, editing, execution, context search, and Fastship review for AI coding agents
 
-`nbskill` is a central Python library and Pyskill for working with Jupyter and nbdev notebooks: converting Python files into structured notebooks, creating and editing cells atomically, executing notebooks with saved and immediately visible outputs, exploring project architecture, and running honest structural and style reviews.
+`nbskill` is a central Python library and Pyskill for working with Jupyter and Fastship notebooks: converting Python files into structured notebooks, creating and editing cells atomically, executing notebooks with saved and immediately visible outputs, exploring project architecture, and running honest structural and style reviews.
 
 Notebooks shine as a tool for human understanding when each chapter pairs concise explanations with clean code, visible examples, and direct assertions. `nbskill` gives AI coding agents one coherent workbench for the entire notebook lifecycle—from `py_to_nb` and `create_nb` through `edit_nb`, `exec_nb`, `chapter_context`, `symbol_context`, `diff_nb`, and `review_nb`.
 
@@ -18,7 +18,7 @@ nbskill = { git = "https://github.com/MorsCerta-crypto/nbskill.git", tag = "v0.0
 
 | Function | Purpose |
 |---|---|
-| `py_to_nb(py_path, nb_path=None)` | Convert a Python `.py` file into a chaptered nbdev notebook (`dry_run=True` to preview) |
+| `py_to_nb(py_path, nb_path=None)` | Convert a Python `.py` file into a chaptered Fastship notebook (`dry_run=True` to preview) |
 | `py_to_cells(source, ...)` | Convert Python source text into structured `NbCell` objects |
 | `create_nb(path, content=None, ...)` | Create a validated notebook from `%%markdown`/`%%code` text, cell dicts, or header scaffold |
 | `edit_nb(path, ops, dry_run=False)` | Atomic cell edits (`replace_text`, `replace_cell`, `insert_cell`, `delete_cell`, `move_cell`) with hash checks |

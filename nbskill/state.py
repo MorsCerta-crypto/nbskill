@@ -15,9 +15,6 @@ from fastcore.nbio import dict2nb, read_nb
 from .core import cell_source, chapters, clean_python_source, project_root, source_hash
 
 # %% #a768b5f5
-_DYNAMIC_CALLS = frozenset({"eval", "exec", "globals", "locals", "vars", "setattr", "delattr"})
-_BUILTIN_NAMES = frozenset(dir(builtins))
-
 @dataclass
 class CellState:
     "Execution status and static name dependencies for one code cell."
@@ -32,6 +29,16 @@ class CellState:
     source_hash: str = ""
     executed_hash: str = ""
 
+# %% #eb5f86ed
+def _direct_state(cell) -> tuple[str, str, str]:
+    cur = source_hash(cell_source(cell), length=None)
+    meta = (cell.get("metadata", {}) or {}).get("nbskill") or {}
+    executed = str(meta.get("executed_hash", "")) if isinstance(meta, dict) else ""
+    has_err = any(o.get("output_type") == "error" for o in (cell.get("outputs") or []))
+    if executed == cur: return ("error" if has_err else "clean"), cur, executed
+    return ("dirty" if executed else "unknown"), cur, executed
+
+# %% #f49f7bbb
 @dataclass
 class NotebookState:
     "Execution freshness summary for one notebook."
@@ -54,6 +61,9 @@ class NotebookState:
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
 # %% #481d4e7a
+_DYNAMIC_CALLS = frozenset({"eval", "exec", "globals", "locals", "vars", "setattr", "delattr"})
+_BUILTIN_NAMES = frozenset(dir(builtins))
+
 def _nested_global_reads(table) -> set[str]:
     reads = set()
     for child in table.get_children():
@@ -70,6 +80,7 @@ def _dynamic_reasons(tree: ast.AST) -> list[str]:
         if any(isinstance(part, (ast.Attribute, ast.Subscript)) for t in targets for part in ast.walk(t)): reasons.add("in-place-mutation")
     return sorted(reasons)
 
+# %% #86ad037e
 def cell_dependencies(cell) -> tuple[list[str], list[str], list[str]]:
     "Return `(defines, reads, uncertainty)` for one code cell."
     cleaned = clean_python_source(cell_source(cell))
@@ -83,15 +94,19 @@ def cell_dependencies(cell) -> tuple[list[str], list[str], list[str]]:
     reads = sorted(({s.get_name() for s in syms if s.is_referenced()} | _nested_global_reads(table)) - _BUILTIN_NAMES)
     return defines, reads, _dynamic_reasons(tree)
 
-# %% #22a7e2e2
-def _direct_state(cell) -> tuple[str, str, str]:
-    cur = source_hash(cell_source(cell), length=None)
-    meta = (cell.get("metadata", {}) or {}).get("nbskill") or {}
-    executed = str(meta.get("executed_hash", "")) if isinstance(meta, dict) else ""
-    has_err = any(o.get("output_type") == "error" for o in (cell.get("outputs") or []))
-    if executed == cur: return ("error" if has_err else "clean"), cur, executed
-    return ("dirty" if executed else "unknown"), cur, executed
+# %% #c426431d
+def _propagate_staleness(records):
+    by_id = {r.cell_id: r for r in records}
+    changed = True
+    while changed:
+        changed = False
+        for r in records:
+            if r.state in ("dirty", "error"): continue
+            roots = {s for d in r.depends_on for s in ([d] if by_id[d].state in ("dirty", "error") else by_id[d].stale_from)}
+            if roots and (r.state != "stale" or sorted(roots) != r.stale_from):
+                r.state, r.stale_from, changed = "stale", sorted(roots), True
 
+# %% #22a7e2e2
 def notebook_state(path: str | Path) -> NotebookState:
     "Return execution freshness and likely downstream staleness for `path` without running code."
     p = Path(path).expanduser()
@@ -105,15 +120,7 @@ def notebook_state(path: str | Path) -> NotebookState:
         cid = str(cell.get("id", f"cell-{idx}"))
         records.append(CellState(cid, idx, state, defines, reads, deps, [], unc, cur[:12], exe[:12]))
         for name in defines: providers[name] = cid
-    by_id = {r.cell_id: r for r in records}
-    changed = True
-    while changed:
-        changed = False
-        for r in records:
-            if r.state in ("dirty", "error"): continue
-            roots = {s for d in r.depends_on for s in ([d] if by_id[d].state in ("dirty", "error") else by_id[d].stale_from)}
-            if roots and (r.state != "stale" or sorted(roots) != r.stale_from):
-                r.state, r.stale_from, changed = "stale", sorted(roots), True
+    _propagate_staleness(records)
     counts = {s: sum(r.state == s for r in records) for s in ("clean", "dirty", "stale", "error", "unknown")}
     limits = ["Static name dependencies are conservative.", "Dynamic namespace access and in-place mutation can hide impact."]
     return NotebookState(str(p), records, counts, limits)

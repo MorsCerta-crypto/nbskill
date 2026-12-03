@@ -1,12 +1,12 @@
-r"""Use `nbskill.skill` as the central tool for creating, converting, editing, executing, understanding, and reviewing Jupyter/nbdev notebooks (`from nbskill.skill import *`).
+r"""Use `nbskill.skill` as the central tool for creating, converting, editing, executing, understanding, and reviewing Jupyter/Fastship notebooks (`from nbskill.skill import *`).
 
-`exec_nb` saves cell outputs and execution hashes back to the notebook by default (`save_outputs=True`) and returns every cell's rendered output directly in `ExecResult` so you immediately see stdout, return values, and tracebacks. `py_to_nb`, `py_to_cells`, and `create_nb` turn Python modules or structured cell specs into clean, chaptered nbdev notebooks ready for `edit_nb`, `exec_nb`, and `review_nb`.
+`exec_nb` saves cell outputs and execution hashes back to the notebook by default (`save_outputs=True`) and returns every cell's rendered output directly in `ExecResult` so you immediately see stdout, return values, and tracebacks. `py_to_nb`, `py_to_cells`, and `create_nb` turn Python modules or structured cell specs into clean, chaptered Fastship notebooks ready for `edit_nb`, `exec_nb`, and `review_nb`.
 
 ## Choose a function
 
 | Question / task | Call |
 |---|---|
-| Convert a `.py` file into a structured nbdev notebook | `py_to_nb(py_path, nb_path=None, dry_run=False)` |
+| Convert a `.py` file into a structured Fastship notebook | `py_to_nb(py_path, nb_path=None, dry_run=False)` |
 | Convert Python source text into structured `NbCell`s | `py_to_cells(source, default_exp=None)` |
 | Create a notebook from `%%markdown`/`%%code` spec or cells | `create_nb(path, content=None, default_exp=..., title=..., subtitle=...)` |
 | Apply atomic cell edits with strict hash and match checks | `edit_nb(path, ops, dry_run=False)` |
@@ -30,9 +30,9 @@ r"""Use `nbskill.skill` as the central tool for creating, converting, editing, e
 2. **Orient before editing:** Use `nb_arch()` or `nb_map()` to locate chapters, `impact()` + `trace_path()` for blast radius, and `chapter_context()` or `symbol_context()` to get cell IDs, source hashes, and saved outputs.
 3. **Create and edit atomically:** Use `create_nb` for new notebooks and `edit_nb` for `replace_text`, `replace_cell`, `insert_cell`, `delete_cell`, and `move_cell` with strict match and `expected_hash` checks.
 4. **Execute and inspect outputs:** Run `exec_nb(path)` (or `chapter=...` / `through=...`) after edits. Outputs and `executed_hash` are saved to the notebook by default and returned on `ExecResult.outputs` so you can verify actual results directly.
-5. **Review and export:** Run `review_nb(path)` and `diff_nb(path)` before exporting with `nbdev-export` and running `nbdev-test`.
+5. **Review and export:** Run `review_nb(path)` and `diff_nb(path)` before exporting with `ship-export` and running `ship-test`.
 
-## Writing readable nbdev notebooks
+## Writing readable Fastship notebooks
 
 - Structure: one topic per notebook; one concept per H2 (`##`) chapter; H1 title + `>` subtitle at top; each heading in its own Markdown cell so Jupyter collapses sections cleanly.
 - Prose: lean, direct sentences explaining contracts, tradeoffs, and edge cases; never narrate code line by line.

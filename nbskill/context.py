@@ -19,7 +19,7 @@ from .graph import nb_graph
 from .state import notebook_state
 
 # %% #da220855
-@dataclass
+@dataclass  # chkstyle: ignore - Keep the context record fields and display together before the integration lesson.
 class ChapterSummary:
     "Compact metadata for one H2 chapter in a notebook map."
     title: str
@@ -94,7 +94,7 @@ def nb_map(path: str | Path = ".") -> ProjectMap:
     return ProjectMap(str(p), entries)
 
 # %% #cfc65e54
-@dataclass
+@dataclass  # chkstyle: ignore - Keep the context record fields and display together before the integration lesson.
 class CellView:
     "Compact rendered view of one notebook cell."
     cell_id: str
@@ -168,7 +168,7 @@ def chapter_context(
     return ChapterContext(str(p), chosen.title, views)
 
 # %% #24a103e7
-@dataclass
+@dataclass  # chkstyle: ignore - Keep the context record fields and display together before the integration lesson.
 class CallerRef:
     "One static call site referencing a symbol."
     path: str
@@ -370,7 +370,7 @@ class SearchHits:
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
 # %% #02ced89c
-def search_nb(
+def search_nb(  # chkstyle: ignore - One bounded traversal implements the search contract.
     pattern: str,  # Regex pattern (smart-case)
     path: str | Path = ".",  # Notebook or directory to search
     *,

@@ -1,12 +1,12 @@
 # Agent Notes
 
-This is an nbdev notebook-source repository. Edit notebooks in `nbs/`, never generated files in `nbskill/`.
+This is a Fastship notebook-source repository. Edit notebooks in `ship/`, never generated files in `nbskill/`.
 
 ## Workflow
 
 - Load `from nbskill.skill import *` and read `doc(nbskill.skill)` for the notebook workflow and authoring guidelines.
 - Keep notebooks concise, readable top to bottom, and free of `#| hide` walls.
-- After editing notebooks: run `uv run nbdev-export`, `uv run nbdev-readme` (if `nbs/index.ipynb` changed), `uv run pytest -q`, `uv run nbdev-test --n-workers 0`, and `uv run python -c "from nbskill.review import check_nb; raise SystemExit(check_nb('nbs'))"`.
+- After editing notebooks: run `uv run ship-export`, `uv run ship-readme` (if `ship/index.ipynb` changed), `uv run ship-test`, and `uv run python -c "from nbskill.review import check_nb; raise SystemExit(check_nb('ship'))"`.
 
 <!-- ease-workflow:start -->
 ## Verbindlicher Entwicklungsprozess

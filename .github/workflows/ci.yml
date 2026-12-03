@@ -1,7 +1,7 @@
 name: CI
 'on':
   pull_request:
-    branches: [main]
+    branches: [development, main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -30,3 +30,5 @@ jobs:
             echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Style check (chkstyle)
         run: .venv/bin/chkstyle ship
+      - name: Build Fastship documentation
+        run: .venv/bin/ship-docs --strict

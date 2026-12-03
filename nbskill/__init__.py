@@ -42,6 +42,6 @@ nbskill = { git = "https://github.com/MorsCerta-crypto/nbskill.git", tag = "v0.0
 - `03_context.ipynb`: `nb_map`, `chapter_context`, graph-backed `symbol_context`, and `search_nb`.
 - `04_review.ipynb`: structural, state, narrative, architecture, hide-balance, and `chkstyle` diagnostics.
 - `05_work.ipynb`: `create_nb`, `py_to_nb`, `py_to_cells`, `edit_nb`, `exec_nb`, and `install_skill`.
-- `06_skill.ipynb`: `nbskill.skill` Pyskill entry point and authoring contract."""
+- `nbskill/skill.py`: pure-Python `nbskill.skill` Pyskill entry point and authoring contract."""
 
 __version__ = "0.0.26"

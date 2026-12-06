@@ -5,7 +5,7 @@ from fastcore.nbio import mk_cell, new_nb, read_nb, write_nb
 
 import nbskill.skill as nbs
 from nbskill.core import parse_cells, source_hash
-from nbskill.work import install_skill
+from nbskill.work import install_skill, install_skill_cli
 
 
 def test_public_pyskill_surface():
@@ -67,11 +67,19 @@ def test_edit_and_exec_track_freshness_and_reject_bad_edits(tmp_path):
     res = nbs.edit_nb(nb_path, [dict(op="replace_text", cell_id=cid, old="20", new="30", expected_hash=source_hash("base = 20"))])
     assert res.changed and "+base = 30" in res.diff
     assert [c.state for c in nbs.notebook_state(nb_path).cells] == ["dirty", "stale"]
+    assert not nbs.edit_nb(nb_path, [dict(op="move_cell", cell_id=cid, before=cid)]).changed
+    assert nbs.edit_nb(nb_path, [dict(op="replace_cell", cell_id=cid, source="Note.", cell_type="markdown")]).changed
+    assert parse_cells("%%markdown\n## A\n%%code\nx = 1")[1].cell_type == "code"
 
 
-def test_install_skill_and_repository_self_review(tmp_path):
+def test_install_skill_and_repository_self_review(tmp_path, monkeypatch):
     first, second = install_skill(tmp_path), install_skill(tmp_path)
     assert (first["status"], second["status"]) == ("written", "unchanged")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    ag = install_skill(target="antigravity")
+    assert ag["status"] == "written" and ag["path"] == str(tmp_path / ".gemini" / "config" / "skills" / "jupyter-notebooks" / "SKILL.md")
+    assert install_skill_cli(["--target", "antigravity"]) == 0
+    with pytest.raises(ValueError, match="Unknown target"): install_skill(target="unknown")
     repo_nbs = Path(__file__).resolve().parents[1] / "ship"
     rep = nbs.review_nb(repo_nbs, include_style=True)
     assert rep.diagnostics == [], str(rep)
@@ -110,6 +118,9 @@ def test_graph_architecture_impact_and_hybrid_checks(tmp_path):
 
     ctx = nbs.symbol_context("Item", scope=tmp_path)
     assert any("Item.priced" in p for p in ctx.patches)
+    assert nbs.symbol_context("00_core.ipynb#base_rate", scope=tmp_path / "nbs").chapter == "Model"
+    assert nbs.symbol_context("Item.__init__", scope=tmp_path / "nbs").chapter == "Model"
+    assert not nbs.trace_path("Item", "base_rate", scope=tmp_path).found
 
     rep = nbs.review_nb(tmp_path / "nbs", include_style=False, include_arch=True)
     codes = {d.code for d in rep.diagnostics}

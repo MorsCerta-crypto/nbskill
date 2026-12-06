@@ -216,19 +216,25 @@ def heading_info(cell) -> tuple[int, str] | None:
     return None
 
 # %% #dbaf7841
+_CELL_HDR = {"%%markdown": "markdown", "%%md": "markdown", "%%code": "code", "%%raw": "raw"}
+
 def parse_cells(text: str) -> list:
-    "Parse `%%markdown` / `%%code` blocks separated by `---` lines into `NbCell` objects."
-    cells = []
-    for block in re.split(r"(?m)^---\s*$", text.strip()):
-        lines = block.strip().splitlines()
-        if not lines: continue
-        head = lines[0].strip().lower()
-        if head in ("%%markdown", "%%md"): ctype, body = "markdown", "\n".join(lines[1:]).strip()
-        elif head == "%%code": ctype, body = "code", "\n".join(lines[1:]).strip()
-        elif head == "%%raw": ctype, body = "raw", "\n".join(lines[1:]).strip()
-        else: ctype, body = "code", "\n".join(lines).strip()
-        cells.append(mk_cell(body, cell_type=ctype))
-    return cells
+    "Parse `%%markdown` / `%%code` blocks (with or without `---` separators) into `NbCell` objects."
+    blocks, ctype, buf, fence = [], None, [], None
+    for line in text.strip().splitlines():
+        s = line.strip()
+        if fence:
+            buf.append(line)
+            if s.startswith(fence): fence = None
+        elif s.startswith(("```", "~~~")):
+            fence = s[:3]
+            buf.append(line)
+        elif s == "---" or (hdr := _CELL_HDR.get(s.lower())) is not None:
+            if (body := "\n".join(buf).strip()): blocks.append(mk_cell(body, cell_type=ctype or "code"))
+            ctype, buf = (None if s == "---" else hdr), []
+        else: buf.append(line)
+    if (body := "\n".join(buf).strip()): blocks.append(mk_cell(body, cell_type=ctype or "code"))
+    return blocks
 
 # %% #495679a1
 def chapters(nb) -> list[Chapter]:

@@ -291,27 +291,50 @@ def _graph_symbol_details(scope: Path, rel_nb: str, sym: str, short_name: str, d
             rels.append(f"{g.symbols[e.src].qualname} ({g.symbols[e.src].node_id}) {e.kind} -> {short_name}")
     return callers, callees, patches, sorted(set(rels))
 
-# %% #028cd279
+# %% #1d8f597d
+def _class_method_names(cell) -> list[str]:
+    tree, _ = parse_cell_ast(cell)
+    if tree is None: return []
+    names = [f"{n.name}.{m.name}" for n in tree.body if isinstance(n, ast.ClassDef)
+        for m in n.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for n in tree.body:
+        if not isinstance(n, ast.Assign): continue
+        for t in n.targets:
+            for a in (t.elts if isinstance(t, (ast.Tuple, ast.List)) else [t]):
+                if isinstance(a, ast.Attribute) and isinstance(a.value, ast.Name): names.append(f"{a.value.id}.{a.attr}")
+    return names
+
+def _resolve_nb_target(nb_part: str, scope_path: Path) -> Path:
+    cand = Path(nb_part).expanduser()
+    if cand.exists() or not scope_path.exists(): return cand
+    for p in notebook_paths(scope_path):
+        if p.name == nb_part or p.stem == nb_part or p.as_posix().endswith("/" + nb_part): return p
+    return cand
+
 def _collect_symbol_hits(search_path: Path, sym: str):
     all_names, hits = set(), []
     for nb_path in notebook_paths(search_path):
         nb = read_nb(nb_path)
         for idx, cell in enumerate(nb.cells):
             for d in cell_defs(cell):
-                all_names.add(f"{d.receiver}.{d.name}" if d.receiver else d.name)
-                all_names.add(d.name)
+                all_names.update((f"{d.receiver}.{d.name}" if d.receiver else d.name, d.name))
                 if _matches_symbol(d, sym): hits.append((nb_path, nb, idx, cell))
+            for qn in _class_method_names(cell):
+                all_names.add(qn)
+                if qn == sym: hits.append((nb_path, nb, idx, cell))
     return all_names, hits
 
+# %% #028cd279
 def symbol_context(
     target: str,  # Symbol name (e.g. `diff_nb`, `Box.label`) or `notebook.ipynb#symbol`
     scope: str | Path = ".",  # Directory or notebook to search
 ) -> SymbolContext:
     "Return explanation, definition, nearby examples, callers, and freshness for one symbol."
+    scope_path = Path(scope).expanduser()
     if "#" in target:
         nb_part, sym = target.rsplit("#", 1)
-        search_path, scope_path = Path(nb_part).expanduser(), Path(scope).expanduser()
-    else: sym, search_path, scope_path = target.strip(), Path(scope).expanduser(), Path(scope).expanduser()
+        search_path = _resolve_nb_target(nb_part.strip(), scope_path)
+    else: sym, search_path = target.strip(), scope_path
     short_name = sym.split(".", 1)[-1]
     all_names, hits = _collect_symbol_hits(search_path, sym)
     if not hits:

@@ -761,10 +761,13 @@ def trace_path(
     starts, goals = set(_resolve_target_ids(g, src)), set(_resolve_target_ids(g, dst))
     adj = defaultdict(list)
     for e in g.edges:
-        if e.kind != "docs_ref": adj[e.src].append(e)
+        if e.kind == "docs_ref" or (e.kind == "tests" and e.src not in starts): continue
+        adj[e.src].append(e)
     for s in g.symbols.values():
-        adj[s.node_id].append(GraphEdge(s.node_id, s.uid, "defines", "exact", s.node_id, s.cell_id, s.chapter, s.lineno))
-        adj[s.uid].append(GraphEdge(s.uid, s.node_id, "defined_in", "exact", s.node_id, s.cell_id, s.chapter, s.lineno))
+        if s.node_id in starts:
+            adj[s.node_id].append(GraphEdge(s.node_id, s.uid, "defines", "exact", s.node_id, s.cell_id, s.chapter, s.lineno))
+        if s.node_id in goals and s.uid not in starts:
+            adj[s.uid].append(GraphEdge(s.uid, s.node_id, "defined_in", "exact", s.node_id, s.cell_id, s.chapter, s.lineno))
     q, visited = deque((s, []) for s in sorted(starts)), set(starts)
     while q:
         cur, trail = q.popleft()

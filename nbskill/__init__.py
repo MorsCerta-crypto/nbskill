@@ -14,7 +14,7 @@ dependencies = ["nbskill==0.0.25"]
 nbskill = { git = "https://github.com/MorsCerta-crypto/nbskill.git", tag = "v0.0.25" }
 ```
 
-`nbskill` registers `nbskill.skill` in the `pyskills` entry-point group. Load it in Python with `from nbskill.skill import *` and read `doc(nbskill.skill)` for the complete workflow. For agents using `SKILL.md`, run `install_nbskill`.
+`nbskill` registers `nbskill.skill` in the `pyskills` entry-point group. Load it in Python with `from nbskill.skill import *` and read `doc(nbskill.skill)` for the complete workflow. For agents using `SKILL.md`, run `install_nbskill` (or `install_nbskill --target antigravity` for Antigravity).
 
 | Function | Purpose |
 |---|---|

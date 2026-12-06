@@ -59,9 +59,7 @@ twitter-card = true
 toc = true
 toc-depth = 2
 nav-links = [
-    {text = "Get started", href = "getting_started.html"},
     {text = "API", href = "work.html"},
-    {text = "Documentation", href = "documentation.html"},
 ]
 
 [dependency-groups]

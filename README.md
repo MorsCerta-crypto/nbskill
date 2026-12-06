@@ -25,11 +25,9 @@ dependencies = ["nbskill==0.0.25"]
 nbskill = { git = "https://github.com/MorsCerta-crypto/nbskill.git", tag = "v0.0.25" }
 ```
 
-`nbskill` registers `nbskill.skill` in the `pyskills` entry-point group. Load it in Python with `from nbskill.skill import *` and read `doc(nbskill.skill)` for the complete workflow. For agents using `SKILL.md`, run `install_nbskill`.
+`nbskill` registers `nbskill.skill` in the `pyskills` entry-point group. Load it in Python with `from nbskill.skill import *` and read `doc(nbskill.skill)` for the complete workflow. For agents using `SKILL.md`, run `install_nbskill` (or `install_nbskill --target antigravity` for Antigravity).
 
 ## Quickstart
-
-Follow [Getting started](https://MorsCerta-crypto.github.io/nbskill/getting_started.html) for a complete read, edit, execute, and review sequence. See [Build and preview the documentation](https://MorsCerta-crypto.github.io/nbskill/documentation.html) for the Fastship commands.
 
 Map the notebooks in a repository and run a structural, state, narrative, and style review in two calls.
 
@@ -43,8 +41,8 @@ arch
 ```
 
 ```text
-Architecture /Users/macbook/Projects/ease-worktrees/pure-python-skill/nbskill (pkg=nbskill)
-Files: 6 library nbs, 1 unexported nbs, 2 handwritten .py, 1 test .py | 183 symbols, 680 edges
+Architecture /Users/macbook/Projects/ease-ws/nbskill (pkg=nbskill)
+Files: 6 library nbs, 1 unexported nbs, 2 handwritten .py, 1 test .py | 185 symbols, 695 edges
 
 God Hubs (highest fan-in / centrality):
   - ship/00_core.ipynb (in=6, out=0, L0): Core [nbskill.core]

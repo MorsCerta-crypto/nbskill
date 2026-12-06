@@ -1,45 +1,45 @@
-r"""Use `nbskill.skill` as the central tool for creating, converting, editing, executing, understanding, and reviewing Jupyter/Fastship notebooks (`from nbskill.skill import *`).
+r"""Create, convert, edit, execute, inspect, and review Jupyter and Fastship notebooks (`from nbskill.skill import *`).
 
-`exec_nb` saves cell outputs and execution hashes back to the notebook by default (`save_outputs=True`) and returns every cell's rendered output directly in `ExecResult` so you immediately see stdout, return values, and tracebacks. `py_to_nb`, `py_to_cells`, and `create_nb` turn Python modules or structured cell specs into clean, chaptered Fastship notebooks ready for `edit_nb`, `exec_nb`, and `review_nb`.
+`exec_nb` and `exec_nbs` save outputs and `executed_hash` by default (`save_outputs=True`) and return rendered stdout, values, and tracebacks. `create_nb` and `py_to_nb` build chaptered Fastship notebooks; `edit_nb` applies atomic hash-checked edits (`replace_text`, `replace_cell`, `insert_cell`, `delete_cell`, `move_cell`, `split_cell`, `merge_cells`, `set_meta`).
 
-## Choose a function
+## Functions
 
-| Question / task | Call |
-|---|---|
-| Convert a `.py` file into a structured Fastship notebook | `py_to_nb(py_path, nb_path=None, dry_run=False)` |
-| Convert Python source text into structured `NbCell`s | `py_to_cells(source, default_exp=None)` |
-| Create a notebook from `%%markdown`/`%%code` spec or cells | `create_nb(path, content=None, default_exp=..., title=..., subtitle=...)` |
-| Apply atomic cell edits with strict hash and match checks | `edit_nb(path, ops, dry_run=False)` |
-| Run notebook (or through chapter/cell ID), save and show outputs | `exec_nb(path, chapter=..., through=..., save_outputs=True)` |
-| Route a `.py` file back to its source notebook | `generated_owner(py_path)` |
-| Architecture overview (hubs, layers, communities, inversions) | `nb_arch(path=".")` |
-| Map notebooks, H2 chapters, symbols, hidden % | `nb_map(path=".")` |
-| Full hybrid graph (`.to_mermaid()`, `.to_json()`, `@patch` index) | `nb_graph(path=".")` |
-| Transitive blast radius and minimal test commands | `impact(target, scope=".")` |
-| Shortest dependency or call chain between modules/symbols | `trace_path(src, dst, scope=".")` |
-| Read one H2 chapter with IDs, hashes, freshness, and outputs | `chapter_context(path, chapter, include_outputs=True)` |
-| Symbol prose, definition, `@patch` API, callees, resolved callers | `symbol_context(target, scope=".")` |
-| Smart-case regex search across notebook cells | `search_nb(pattern, path=".")` |
-| Structure, state, narrative, architecture, and style checks | `review_nb(path=".")` / `check_nb(path=".")` |
-| Cell-level diff (code + Markdown, no JSON/output noise) | `diff_nb(path, ref_a="HEAD")` |
-| Clean/dirty/stale execution state per cell | `notebook_state(path)` |
+|Task|Call|
+|-|-|
+|Convert `.py` to Fastship notebook|`py_to_nb(py_path, nb_path=None, dry_run=False)`|
+|Create notebook from spec, cells, or scaffold|`create_nb(path, content=None, default_exp=..., title=..., subtitle=...)`|
+|Atomic cell and metadata edits|`edit_nb(path, ops, dry_run=False)`|
+|Run one notebook, save and return outputs|`exec_nb(path, chapter=..., through=..., save_outputs=True)`|
+|Run directory or list (`only_dirty=True` skips clean)|`exec_nbs(path=".", only_dirty=False, save_outputs=True)`|
+|Route generated `.py` to owning `.ipynb`|`generated_owner(py_path)`|
+|Architecture overview (hubs, layers, communities, inversions)|`nb_arch(path=".")`|
+|Map notebooks, H2 chapters, symbols, hidden %|`nb_map(path=".")`|
+|Transitive blast radius and minimal test commands|`impact(target, scope=".")`|
+|Shortest dependency or call chain|`trace_path(src, dst, scope=".")`|
+|Read one H2 chapter with IDs, hashes, freshness, outputs|`chapter_context(path, chapter, include_outputs=True)`|
+|Symbol prose, definition, `@patch` or class methods, callees, callers|`symbol_context(target, scope=".")`|
+|Smart-case regex search across notebook cells|`search_nb(pattern, path=".")`|
+|Structure, state, narrative, architecture, `chkstyle` (`strict=True` raises)|`review_nb(path=".", strict=False)`|
+|Cell-level diff without JSON or output noise|`diff_nb(path, ref_a="HEAD")`|
+|Execution state per cell (clean, dirty, stale, error, unknown)|`notebook_state(path)`|
 
-## Core notebook workflow
+Raw graph export (`.to_mermaid()`, `.to_json()`): `from nbskill.graph import nb_graph`. In-memory Python-to-cells conversion: `from nbskill.work import py_to_cells`.
 
-1. **Check ownership first:** Call `generated_owner(py_path)` before editing any `.py` file; if it returns a `.ipynb`, edit the notebook instead. To turn a handwritten `.py` module into a notebook, run `py_to_nb(py_path)` (use `dry_run=True` to preview chapters and exports first).
-2. **Orient before editing:** Use `nb_arch()` or `nb_map()` to locate chapters, `impact()` + `trace_path()` for blast radius, and `chapter_context()` or `symbol_context()` to get cell IDs, source hashes, and saved outputs.
-3. **Create and edit atomically:** Use `create_nb` for new notebooks and `edit_nb` for `replace_text`, `replace_cell`, `insert_cell`, `delete_cell`, and `move_cell` with strict match and `expected_hash` checks.
-4. **Execute and inspect outputs:** Run `exec_nb(path)` (or `chapter=...` / `through=...`) after edits. Outputs and `executed_hash` are saved to the notebook by default and returned on `ExecResult.outputs` so you can verify actual results directly.
-5. **Review and export:** Run `review_nb(path)` and `diff_nb(path)` before exporting with `ship-export` and running `ship-test`.
+## Workflow
 
-## Writing readable Fastship notebooks
+- Ownership: call `generated_owner(py_path)` before editing `.py`; edit the owning `.ipynb` when returned. Preview `.py` migration with `py_to_nb(py_path, dry_run=True)`.
+- Orient: `nb_arch()` or `nb_map()` for layout; `impact()` and `trace_path()` for blast radius; `chapter_context()` or `symbol_context()` for cell IDs, hashes, and saved outputs.
+- Edit: `edit_nb` ops: `replace_text`, `replace_cell`, `insert_cell`, `delete_cell`, `move_cell`, `split_cell` (`at_line` or `at_symbol`, preserves `#| export`), `merge_cells`, `set_meta` (cell or notebook metadata; `None` deletes keys).
+- Execute: `exec_nb(path)` for one notebook (`chapter=` or `through=` scopes runs); `exec_nbs("ship", only_dirty=True)` after multi-notebook edits to rerun only dirty or stale notebooks.
+- Review and ship: `review_nb(path, strict=True)` and `diff_nb(path)`, then `ship-export` and `ship-test`.
 
-- Structure: one topic per notebook; one concept per H2 (`##`) chapter; H1 title + `>` subtitle at top; each heading in its own Markdown cell so Jupyter collapses sections cleanly.
-- Prose: lean, direct sentences explaining contracts, tradeoffs, and edge cases; never narrate code line by line.
-- Lessons: keep definition, explanation, visible example, and focused assertion inside the same H2 chapter; group related helpers under one shared chapter lesson instead of writing filler tests per trivial helper.
-- Idioms: develop class methods beside their explanation with `@patch`; end visible examples with a bare value (not `print(x)`); verify errors with `expect_fail` or `test_fail` (not `try`/`except`).
-- State: dedicated cells for imports (exported vs lesson); never depend on `#| eval: false` bindings or silently reassign shared names read earlier.
-- Visibility: keep implementation visible and explained; `#| hide` is for genuine distracting setup only, never to conceal logic or silence style checks.
+## Fastship notebook style
+
+- Structure: one topic per notebook, one concept per H2 (`##`) chapter, `# Title` and `> Subtitle` at top, each heading in its own Markdown cell.
+- Prose: contracts, tradeoffs, edge cases; never narrate code line by line.
+- Lessons: definition, explanation, visible example, and focused assertion in one H2 chapter; share one lesson across related helpers.
+- Idioms: `@patch` methods beside prose; end examples with a bare value (not `print(x)`); test errors with `expect_fail` or `test_fail` (not `try`/`except`).
+- State: dedicated import cells; never rely on `#| eval: false` bindings or reassign shared names; `#| hide` only for distracting setup, never logic or style suppression.
 
 ```python
 nbs_dir = next((Path(d) for d in ("ship", "nbs") if Path(d).is_dir()), Path("."))
@@ -67,19 +67,19 @@ with TemporaryDirectory() as tmp:
     created = py_to_nb(py_p)
     p = Path(created.path)
     res_edit = edit_nb(p, [dict(op="insert_cell", after=created.cell_ids[-1], source="ans = double(21)\nassert ans == 42\nans")])
-    res_run, res_rev = exec_nb(p), review_nb(p)
-    test_eq((res_edit.changed, res_run.ok, res_run.saved, res_run.outputs[-1].text, res_rev.ok), (True, True, True, "42", True))
-    assert "nbskill.skill" in list_pyskills() and create_nb and py_to_cells
+    res_run, res_rev = exec_nbs(tmp, only_dirty=True), review_nb(p, strict=True)
+    test_eq((res_edit.changed, res_run.ok, len(res_run.results), res_run.results[0].outputs[-1].text, res_rev.ok), (True, True, 1, "42", True))
+    assert "nbskill.skill" in list_pyskills() and create_nb and exec_nb
 res_run
 ```"""
 
-__all__ = ['create_nb', 'py_to_nb', 'py_to_cells', 'edit_nb', 'exec_nb', 'nb_graph', 'nb_arch', 'impact', 'trace_path', 'nb_map',
-           'generated_owner', 'chapter_context', 'symbol_context', 'search_nb', 'review_nb', 'check_nb', 'diff_nb',
+__all__ = ['create_nb', 'py_to_nb', 'edit_nb', 'exec_nb', 'exec_nbs', 'nb_arch', 'impact', 'trace_path', 'nb_map',
+           'generated_owner', 'chapter_context', 'symbol_context', 'search_nb', 'review_nb', 'diff_nb',
            'notebook_state']
 
 from .context import chapter_context, nb_map, search_nb, symbol_context
 from .core import generated_owner
-from .graph import impact, nb_arch, nb_graph, trace_path
-from .review import check_nb, review_nb
+from .graph import impact, nb_arch, trace_path
+from .review import review_nb
 from .state import diff_nb, notebook_state
-from .work import create_nb, edit_nb, exec_nb, py_to_cells, py_to_nb
+from .work import create_nb, edit_nb, exec_nb, exec_nbs, py_to_nb

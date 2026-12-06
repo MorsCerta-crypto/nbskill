@@ -4,7 +4,7 @@
 
 # %% auto #0
 __all__ = ['SKILL_TARGETS', 'CreateResult', 'create_nb', 'py_to_cells', 'py_to_nb', 'EditResult', 'edit_nb', 'CellOutput',
-           'ExecFailure', 'ExecResult', 'exec_nb', 'install_skill', 'install_skill_cli']
+           'ExecFailure', 'ExecResult', 'exec_nb', 'BatchExecResult', 'exec_nbs', 'install_skill', 'install_skill_cli']
 
 # %% #0defe84e
 import argparse, ast, copy, difflib, re, sys
@@ -15,9 +15,10 @@ from pathlib import Path
 from execnb.shell import CaptureShell
 from fastcore.nbio import mk_cell, new_nb, read_nb, validate_nb, write_nb
 
-from .core import (cell_defs, cell_directives, cell_source, chapters, generated_owner,
-    is_eval_false, is_exported, is_generated_py, package_name, parse_cells, project_root, source_hash)
-from .state import nb_diff_lines
+from .core import (cell_defs, cell_directives, cell_export_kind, cell_source, chapters, generated_owner,
+    is_eval_false, is_exported, is_generated_py, notebook_paths, package_name, parse_cell_ast, parse_cells,
+    project_root, source_hash, strip_directives)
+from .state import nb_diff_lines, notebook_state
 
 # %% #bc075bc5
 @dataclass  # chkstyle: ignore - Creation summary and cell coercion precede the single creation lesson.
@@ -392,6 +393,88 @@ def _check_hash(cell, expected_hash: str | None):
     actual = source_hash(cell_source(cell), length=len(expected_hash))
     if actual != expected_hash: raise ValueError(f"Stale hash for cell {cell.get('id')}: expected {expected_hash}, got {actual}")
 
+# %% #7943674d
+def _merge_meta(dst: dict, patch: dict) -> dict:
+    for k, v in patch.items():
+        if v is None: dst.pop(k, None)
+        elif isinstance(v, dict) and isinstance(dst.get(k), dict):
+            _merge_meta(dst[k], v)
+            if not dst[k]: dst.pop(k, None)
+        else: dst[k] = copy.deepcopy(v)
+    return dst
+
+def _set_meta(nb, op: dict):
+    patch = op.get("meta")
+    if not isinstance(patch, dict): raise ValueError("set_meta requires a `meta` dict")
+    if op.get("cell_id"):
+        cell = nb.cells[_find_idx(nb, op["cell_id"])]
+        _check_hash(cell, op.get("expected_hash"))
+        target = cell
+    else: target = nb
+    if op.get("replace"): target["metadata"] = {k: copy.deepcopy(v) for k, v in patch.items() if v is not None}
+    else: _merge_meta(target.setdefault("metadata", {}), patch)
+
+# %% #a80620f2
+def _split_index(cell, lines: list[str], at_line: int | None, at_sym: str | None) -> int:
+    if (at_line is None) == (at_sym is None): raise ValueError("split_cell requires exactly one of `at_line` or `at_symbol`")
+    if at_line is not None:
+        idx = int(at_line) - 1
+        if not (1 <= idx < len(lines)): raise ValueError(f"at_line {at_line} out of range for {len(lines)}-line cell")
+        return idx
+    tree, _ = parse_cell_ast(cell)
+    if tree is None: raise ValueError(f"Cannot split cell {cell.get('id')} by symbol: invalid Python")
+    for n in tree.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == at_sym:
+            start = min([n.lineno, *(d.lineno for d in getattr(n, "decorator_list", ()))]) - 1
+            if start < 1: raise ValueError(f"Symbol {at_sym!r} starts on line 1; nothing before it to split")
+            return start
+    raise ValueError(f"Top-level symbol {at_sym!r} not found in cell {cell.get('id')}")
+
+def _split_cell(nb, op: dict, inserted: list[str]):
+    idx = _find_idx(nb, op["cell_id"])
+    cell = nb.cells[idx]
+    _check_hash(cell, op.get("expected_hash"))
+    lines = cell_source(cell).splitlines()
+    cut = _split_index(cell, lines, op.get("at_line"), op.get("at_symbol"))
+    top, bot = "\n".join(lines[:cut]).rstrip(), "\n".join(lines[cut:]).lstrip("\n")
+    if not top.strip() or not bot.strip(): raise ValueError("split_cell would produce an empty cell")
+    new_meta = {}
+    if op.get("preserve_export", True) and cell.get("cell_type") == "code":
+        exp_ln = next((ln for ln in lines[:cut] if re.match(r"^\s*#\|\s*export[si]?\b", ln)), "")
+        if exp_ln and not re.match(r"^\s*#\|", bot): bot = f"{exp_ln}\n{bot}"
+        nbdev = (cell.get("metadata") or {}).get("nbdev") or {}
+        if (ek := {k: v for k, v in nbdev.items() if k in ("export", "exports", "exporti")}): new_meta["nbdev"] = ek
+    cell.source = top
+    if cell.get("cell_type") == "code": cell.outputs, cell.execution_count = [], None
+    new_c = mk_cell(bot, cell_type=cell.get("cell_type", "code"))
+    if new_meta: new_c.metadata.update(new_meta)
+    nb.cells.insert(idx + 1, new_c)
+    inserted.append(str(new_c.get("id", "")))
+
+# %% #6f77d0f1
+def _merge_cells(nb, op: dict):
+    raw_ids = op.get("cell_ids") or []
+    if len(raw_ids) < 2: raise ValueError("merge_cells requires at least two cell_ids")
+    idxs = [_find_idx(nb, cid) for cid in raw_ids]
+    if len(set(idxs)) != len(idxs): raise ValueError("merge_cells received duplicate cell_ids")
+    eh = op.get("expected_hashes")
+    if isinstance(eh, dict):
+        for cid, i in zip(raw_ids, idxs): _check_hash(nb.cells[i], eh.get(cid) or eh.get(str(nb.cells[i].get("id", ""))))
+    elif isinstance(eh, (list, tuple)):
+        if len(eh) != len(idxs): raise ValueError("expected_hashes length must match cell_ids")
+        for i, h in zip(idxs, eh): _check_hash(nb.cells[i], h)
+    ctypes = {nb.cells[i].get("cell_type") for i in idxs}
+    if len(ctypes) > 1: raise ValueError(f"Cannot merge mixed cell types: {sorted(ctypes)}")
+    first = nb.cells[idxs[0]]
+    exp_kind = cell_export_kind(first)
+    parts = [cell_source(first)]
+    for i in idxs[1:]:
+        src = cell_source(nb.cells[i])
+        parts.append(strip_directives(src) if exp_kind and cell_export_kind(nb.cells[i]) == exp_kind else src)
+    first.source = op.get("separator", "\n\n").join(p for p in parts if p)
+    if first.get("cell_type") == "code": first.outputs, first.execution_count = [], None
+    for i in sorted(idxs[1:], reverse=True): nb.cells.pop(i)
+
 # %% #32eab99e
 def _apply_op(nb, op: dict, inserted: list[str]):
     kind = op.get("op")
@@ -433,7 +516,10 @@ def _apply_op(nb, op: dict, inserted: list[str]):
         if op.get("before"): nb.cells.insert(_find_idx(nb, op["before"]), cell)
         elif op.get("after"): nb.cells.insert(_find_idx(nb, op["after"]) + 1, cell)
         else: nb.cells.append(cell)
-    else: raise ValueError(f"Unknown edit op {kind!r}; expected replace_text, replace_cell, insert_cell, delete_cell, or move_cell")
+    elif kind == "split_cell": _split_cell(nb, op, inserted)
+    elif kind == "merge_cells": _merge_cells(nb, op)
+    elif kind == "set_meta": _set_meta(nb, op)
+    else: raise ValueError(f"Unknown edit op {kind!r}; expected replace_text, replace_cell, insert_cell, delete_cell, move_cell, split_cell, merge_cells, or set_meta")
 
 # %% #5cabeff9
 def edit_nb(
@@ -449,7 +535,8 @@ def edit_nb(
     inserted = []
     for op in ops: _apply_op(draft, op, inserted)
     validate_nb(draft)
-    before, after = nb_diff_lines(orig, include_markdown=True), nb_diff_lines(draft, include_markdown=True)
+    before = nb_diff_lines(orig, include_markdown=True, include_meta=True)
+    after = nb_diff_lines(draft, include_markdown=True, include_meta=True)
     diff = "\n".join(difflib.unified_diff(before, after, fromfile=f"before:{p.name}", tofile=f"after:{p.name}", lineterm=""))
     changed = before != after
     if changed and not dry_run: write_nb(draft, p)
@@ -586,6 +673,53 @@ def exec_nb(
         if added_path and root_str in sys.path: sys.path.remove(root_str)
     if save_outputs: write_nb(nb, p)
     return ExecResult(str(p), failure is None, executed, skipped, failure, save_outputs, rendered)
+
+# %% #ecffd15e
+@dataclass
+class BatchExecResult:
+    "Outcome of executing one or more notebooks with `exec_nbs`."
+    path: str
+    results: list[ExecResult] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool: return all(r.ok for r in self.results)
+
+    def __str__(self) -> str:
+        failed = [r for r in self.results if not r.ok]
+        head = f"{self.path}: {'ok' if self.ok else 'FAILED'} ({len(self.results)} run, {len(self.skipped)} skipped, {len(failed)} failed)"
+        lines = [head] + [f"  {'OK' if r.ok else 'FAIL'} {r.path} ({len(r.executed_ids)} cells)" for r in self.results]
+        if self.skipped: lines.append(f"  skipped: {', '.join(self.skipped)}")
+        return "\n".join(lines)
+
+    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+
+# %% #419078f4
+def _needs_exec(nb_path: Path) -> bool:
+    counts = notebook_state(nb_path).counts
+    return any(counts.get(k, 0) for k in ("dirty", "stale", "error", "unknown"))
+
+def exec_nbs(
+    path: str | Path | list = ".",  # Notebook, directory, or list of notebook paths
+    *,
+    only_dirty: bool = False,  # Skip notebooks whose code cells are already `clean`
+    save_outputs: bool = True,  # Persist cell outputs and `executed_hash` metadata to disk
+    timeout: int | None = None,  # Optional per-cell timeout in seconds
+    max_output_chars: int | None = 800,  # Max characters per cell in each `ExecResult`
+    stop_on_error: bool = False,  # Stop at the first failing notebook
+) -> BatchExecResult:
+    "Execute multiple notebooks in order, optionally skipping already-clean notebooks."
+    paths = [Path(p).expanduser() for p in path] if isinstance(path, (list, tuple)) else notebook_paths(path)
+    label = str(path) if not isinstance(path, (list, tuple)) else f"{len(paths)} notebook(s)"
+    results, skipped = [], []
+    for nb_path in paths:
+        if only_dirty and not _needs_exec(nb_path):
+            skipped.append(str(nb_path))
+            continue
+        res = exec_nb(nb_path, save_outputs=save_outputs, timeout=timeout, max_output_chars=max_output_chars)
+        results.append(res)
+        if stop_on_error and not res.ok: break
+    return BatchExecResult(label, results, skipped)
 
 # %% #c0fbcc43
 SKILL_TARGETS = {"codex": (".codex", "skills"), "antigravity": (".gemini", "config", "skills")}

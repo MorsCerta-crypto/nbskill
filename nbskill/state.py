@@ -126,15 +126,25 @@ def notebook_state(path: str | Path) -> NotebookState:
     return NotebookState(str(p), records, counts, limits)
 
 # %% #75ba52c1
-def nb_diff_lines(nb, *, include_markdown: bool = True) -> list[str]:
+_VOLATILE_CELL_META = frozenset({"nbskill", "execution"})
+_VOLATILE_NB_META = frozenset({"kernelspec", "language_info"})
+
+def _clean_meta(meta: dict | None, skip: frozenset[str]) -> dict:
+    return {k: v for k, v in (meta or {}).items() if k not in skip and v not in ({}, [], None)}
+
+def nb_diff_lines(nb, *, include_markdown: bool = True, include_meta: bool = False) -> list[str]:
     "Render notebook cells into plain lines with stable cell IDs and chapter labels for diffing."
     lines = []
+    if include_meta and (nb_m := _clean_meta(nb.get("metadata"), _VOLATILE_NB_META)):
+        lines += [f"# nb-meta: {json.dumps(nb_m, sort_keys=True)}", ""]
     for chap in chapters(nb):
         for cell in chap.cells:
             ctype = cell.get("cell_type", "")
             if ctype == "raw" or (ctype == "markdown" and not include_markdown): continue
             cid = cell.get("id", "")
             lines.append(f"### cell {cid} ({ctype}) [{chap.title}]")
+            if include_meta and (cm := _clean_meta(cell.get("metadata"), _VOLATILE_CELL_META)):
+                lines.append(f"# meta: {json.dumps(cm, sort_keys=True)}")
             lines.extend(cell_source(cell).splitlines())
             lines.append("")
     return lines

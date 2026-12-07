@@ -465,13 +465,17 @@ def _run_chkstyle(nb_path: Path, rel: str, ch_map: dict[int, str], id_to_idx: di
     try: from chkstyle import core as chk_core
     except ModuleNotFoundError: return []
     found = []
-    for cell_path, lineno, rule, raw_msg, _ in chk_core.check_notebook(str(nb_path)):
-        m = _CELL_ID_TAG_RE.search(cell_path)
-        cid = m.group(1) if m else ""
+    for item in chk_core.check_notebook(str(nb_path)):
+        if isinstance(item, tuple):
+            cell_path, lineno, rule, raw_msg, *_ = item
+            m = _CELL_ID_TAG_RE.search(cell_path)
+            cid = m.group(1) if m else ""
+        else: lineno, rule, raw_msg, cid = item.lineno, item.rule, item.msg, str(item.cell_id or "")
         msg, hint = _split_hint(raw_msg)
         ch = ch_map.get(id_to_idx.get(cid, -1), "")
         found.append(Diagnostic(rule, "style", "warning", rel, msg, cid, ch, int(lineno or 0), hint, "chkstyle"))
     return found
+
 
 # %% #d8ecc1c5
 def review_nb(  # chkstyle: ignore - Aggregate the independent checks before the complete review example.

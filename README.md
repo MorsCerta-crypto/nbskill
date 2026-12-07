@@ -19,10 +19,10 @@ Install `nbskill` from its GitHub release tag in the agent's Python environment:
 
 ```toml
 [project]
-dependencies = ["nbskill==0.0.25"]
+dependencies = ["nbskill==0.0.27"]
 
 [tool.uv.sources]
-nbskill = { git = "https://github.com/MorsCerta-crypto/nbskill.git", tag = "v0.0.25" }
+nbskill = { git = "https://github.com/MorsCerta-crypto/nbskill.git", tag = "v0.0.27" }
 ```
 
 `nbskill` registers `nbskill.skill` in the `pyskills` entry-point group. Load it in Python with `from nbskill.skill import *` and read `doc(nbskill.skill)` for the complete workflow. For agents using `SKILL.md`, run `install_nbskill` (or `install_nbskill --target antigravity` for Antigravity).

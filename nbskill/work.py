@@ -458,11 +458,9 @@ def _merge_cells(nb, op: dict):
     idxs = [_find_idx(nb, cid) for cid in raw_ids]
     if len(set(idxs)) != len(idxs): raise ValueError("merge_cells received duplicate cell_ids")
     eh = op.get("expected_hashes")
-    if isinstance(eh, dict):
-        for cid, i in zip(raw_ids, idxs): _check_hash(nb.cells[i], eh.get(cid) or eh.get(str(nb.cells[i].get("id", ""))))
-    elif isinstance(eh, (list, tuple)):
-        if len(eh) != len(idxs): raise ValueError("expected_hashes length must match cell_ids")
-        for i, h in zip(idxs, eh): _check_hash(nb.cells[i], h)
+    if eh is not None and not isinstance(eh, dict): raise ValueError("expected_hashes must be a dict mapping cell_id to hash")
+    for cid, i in zip(raw_ids, idxs):
+        if eh: _check_hash(nb.cells[i], eh.get(cid) or eh.get(str(nb.cells[i].get("id", ""))))
     ctypes = {nb.cells[i].get("cell_type") for i in idxs}
     if len(ctypes) > 1: raise ValueError(f"Cannot merge mixed cell types: {sorted(ctypes)}")
     first = nb.cells[idxs[0]]

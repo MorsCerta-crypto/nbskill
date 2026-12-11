@@ -383,7 +383,9 @@ class EditResult:
     def _repr_markdown_(self) -> str: return f"```diff\n{self.diff or '# no changes'}\n```"
 
 def _find_idx(nb, cell_id: str) -> int:
-    matches = [i for i, c in enumerate(nb.cells) if str(c.get("id", "")) == cell_id or str(c.get("id", "")).startswith(cell_id)]
+    ids = [str(c.get("id", "")) for c in nb.cells]
+    if cell_id in ids: return ids.index(cell_id)
+    matches = [i for i, value in enumerate(ids) if value.startswith(cell_id)]
     if not matches: raise ValueError(f"Cell ID {cell_id!r} not found")
     if len(matches) > 1: raise ValueError(f"Ambiguous cell ID prefix {cell_id!r}: {[nb.cells[i].id for i in matches]}")
     return matches[0]

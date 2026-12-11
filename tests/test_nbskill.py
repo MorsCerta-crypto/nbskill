@@ -54,6 +54,17 @@ def test_review_catches_structural_state_narrative_and_style_errors(tmp_path):
     assert any(d.source == "chkstyle" and d.code == "semicolon" for d in rep.diagnostics)
 
 
+def test_exact_id_precedes_prefix(tmp_path):
+    path = tmp_path / "ids.ipynb"
+    cells = [mk_cell("x = 1"), mk_cell("y = 2")]
+    cells[0].id, cells[1].id = "alpha-long", "alpha"
+    write_nb(new_nb(cells), path)
+    op = dict(op="replace_cell", cell_id="alpha", source="y = 3")
+    nbs.edit_nb(path, [op])
+    assert [c.source for c in read_nb(path).cells] == ["x = 1", "y = 3"]
+    with pytest.raises(ValueError, match="Ambiguous"): nbs.edit_nb(path, [dict(op, cell_id="alp")])
+
+
 def test_edit_and_exec_track_freshness_and_reject_bad_edits(tmp_path):
     nb_path = tmp_path / "flow.ipynb"
     cells = parse_cells("%%markdown\n## Calc\n---\n%%code\nbase = 20\n---\n%%code\ntotal = base + 1\nassert total == 21")

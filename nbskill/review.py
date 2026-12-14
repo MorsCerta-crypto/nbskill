@@ -11,11 +11,12 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastcore.nbio import read_nb
+from fastcore.nbio import fm_default_eval, nb_frontmatter, read_nb
 
-from .core import (_has_assertion, cell_defs, cell_directives, cell_export_module, cell_imports, cell_source, chapters,
+from .context import cell_semantics
+from .core import (cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
-    notebook_export_targets, notebook_paths, parse_cell_ast, project_root)
+    notebook_default_exp, notebook_export_targets, notebook_paths, parse_cell_ast, project_root)
 from .graph import ProjectGraph, nb_graph
 from .state import cell_dependencies
 
@@ -86,7 +87,7 @@ def _chapter_map(nb) -> dict[int, str]:
 # %% #68deb4bb
 def _heading_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:
     problems = []
-    has_exp = any("default_exp" in cell_directives(c) for c in nb.cells)
+    has_exp = bool(notebook_default_exp(nb))
     has_h1 = any((h := heading_info(c)) and h[0] == 1 for c in nb.cells[:6])
     has_sub = any(c.get("cell_type") == "markdown" and any(ln.strip().startswith(">") for ln in cell_source(c).splitlines()) for c in nb.cells[:6])
     if has_exp and (not has_h1 or not has_sub):
@@ -115,7 +116,7 @@ def _is_import_stmt(node) -> bool: return isinstance(node, (ast.Import, ast.Impo
 def _export_sync_problems(nb_path: Path, nb, rel: str, *, multi_owner_mods: set[str] | None = None) -> list[Diagnostic]:
     targets = notebook_export_targets(nb_path, nb)
     if not targets: return []
-    default_exp = next((cell_directives(c)["default_exp"] for c in nb.cells if "default_exp" in cell_directives(c)), None)
+    default_exp = notebook_default_exp(nb)
     problems = []
     for mod, py_path in targets.items():
         if not py_path.is_file():
@@ -136,10 +137,12 @@ def _structure_problems(nb_path: Path, nb, rel: str, ch_map: dict[int, str], *, 
     problems = _heading_problems(nb, rel, ch_map) + _export_sync_problems(nb_path, nb, rel, multi_owner_mods=multi_owner_mods)
     if len(nb.cells) > 120:
         problems.append(_diag("large-notebook", "structure", rel, f"Notebook has {len(nb.cells)} cells", hint="Split into focused notebooks so each tells one story"))
-    seen_imports = {}
+    seen_imports, default_eval = {}, fm_default_eval(nb_frontmatter(nb))
     for idx, cell in enumerate(nb.cells):
         if cell.get("cell_type") != "code": continue
         ch = ch_map.get(idx, "")
+        if target := cell_export_override(cell):
+            problems.append(_diag("unsupported-export-target", "structure", rel, f"Fastship rejects explicit export target `{target}`", cell=cell, chapter=ch, severity="error", hint="Use `#| default_exp` with one owning notebook per module"))
         tree, err = parse_cell_ast(cell)
         if err is not None:
             problems.append(_diag("invalid-python-cell", "structure", rel, f"Python syntax error: {err.msg}", cell=cell, chapter=ch, lineno=err.lineno or 0, severity="error"))
@@ -147,7 +150,7 @@ def _structure_problems(nb_path: Path, nb, rel: str, ch_map: dict[int, str], *, 
         if tree is None or not tree.body: continue
         has_imp = any(_is_import_stmt(n) for n in tree.body)
         has_other = any(not _is_import_stmt(n) for n in tree.body)
-        if has_imp and has_other and not is_eval_false(cell):
+        if has_imp and has_other and not is_eval_false(cell, default_eval):
             problems.append(_diag("mixed-import-cell", "structure", rel, "Cell mixes top-level imports with other statements", cell=cell, chapter=ch, hint="Put imports in their own dedicated cell"))
         scope = "exported" if is_exported(cell) else "lesson"
         for imp in cell_imports(cell):
@@ -191,13 +194,14 @@ def _call_order_problems(nb, cell, idx: int, rel: str, ch: str, tree, cell_avail
 # %% #7453ce8f
 def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = None) -> list[Diagnostic]:  # chkstyle: ignore - The ordered state scan is demonstrated as a complete operation.
     problems = []
+    default_eval = fm_default_eval(nb_frontmatter(nb))
     defs_per_cell, reads_per_cell, eval_flags = [], [], []
     for cell in nb.cells:
         if cell.get("cell_type") == "code":
             d, r, _ = cell_dependencies(cell)
             defs_per_cell.append(set(d))
             reads_per_cell.append(set(r))
-            eval_flags.append(is_eval_false(cell))
+            eval_flags.append(is_eval_false(cell, default_eval))
         else:
             defs_per_cell.append(set())
             reads_per_cell.append(set())
@@ -232,13 +236,6 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
         eval_only_defs.difference_update(defs_per_cell[idx])
     return problems
 
-# %% #d8ed00da
-def _cell_refs_any(tree: ast.Module, names: set[str]) -> bool:
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id in names: return True
-        if isinstance(node, ast.Attribute) and node.attr in names: return True
-    return False
-
 # %% #61ed1c91
 def _example_antipatterns(cell, rel: str, ch: str) -> list[Diagnostic]:
     tree, _ = parse_cell_ast(cell)
@@ -252,25 +249,24 @@ def _example_antipatterns(cell, rel: str, ch: str) -> list[Diagnostic]:
     return found
 
 # %% #d3ffcbd1
-def _chapter_narrative(ch, other_refs, rel):
+def _chapter_narrative(ch, ch_sem, other_refs, rel):
     problems = []
     pub_fns = [d.name for c in ch.cells if is_exported(c) for d in cell_defs(c) if d.is_public and d.kind != "class"]
     pub_all = set(ch.defs)
     if not pub_all: return problems
-    has_expl = any(c.get("cell_type") == "markdown" and not heading_info(c) and cell_source(c).strip() for c in ch.cells)
-    if not has_expl:
+    if not any({"section_description", "cell_description"} & set(s.roles) for s in ch_sem):
         problems.append(_diag("chapter-missing-explanation", "narrative", rel, f"Chapter `{ch.title}` exports {sorted(pub_all)} without a Markdown explanation", cell=ch.cells[0], chapter=ch.title, hint="Add a concise explanation stating what the chapter solves and its contract"))
-    lesson_trees = [t for c in ch.cells if c.get("cell_type") == "code" and not is_exported(c) for t, _ in [parse_cell_ast(c)] if t is not None]
-    vis_trees = [t for c in ch.cells if c.get("cell_type") == "code" and not is_exported(c) and not is_hidden(c) for t, _ in [parse_cell_ast(c)] if t is not None]
     if pub_fns:
         fn_set = set(pub_fns)
-        if not any(_cell_refs_any(t, fn_set) for t in vis_trees):
+        vis_ex = any("example" in s.roles and not is_hidden(c) and (fn_set & {n.split(".")[-1] for n in s.demonstrates})
+            for c, s in zip(ch.cells, ch_sem))
+        if not vis_ex:
             elsewhere = sorted({t for nm in fn_set for t in other_refs.get(nm, set()) if t != ch.title})
             if elsewhere:
                 problems.append(_diag("distant-example", "narrative", rel, f"Chapter `{ch.title}` has no local example for {pub_fns} (referenced only in {elsewhere})", cell=ch.cells[0], chapter=ch.title, hint="Place a compact visible example beside the implementation in this chapter"))
             else:
                 problems.append(_diag("chapter-missing-example", "narrative", rel, f"Chapter `{ch.title}` exports {pub_fns} without a visible example", cell=ch.cells[0], chapter=ch.title, hint="Add a small visible example demonstrating the chapter's behavior"))
-        if not any(_has_assertion(t) for t in lesson_trees):
+        if not any("test" in s.roles for s in ch_sem):
             problems.append(_diag("chapter-missing-assertion", "narrative", rel, f"Chapter `{ch.title}` exports {pub_fns} without an assertion", cell=ch.cells[0], chapter=ch.title, hint="Add a focused assertion checking the chapter's central guarantee"))
     return problems
 
@@ -296,7 +292,7 @@ def _hide_balance_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnos
 # %% #3a210aad
 def _narrative_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:
     problems = _hide_balance_problems(nb, rel, ch_map)
-    chaps = chapters(nb)
+    chaps, semantics = chapters(nb), cell_semantics(nb)
     other_refs = {}
     for ch in chaps:
         for cell in ch.cells:
@@ -306,7 +302,7 @@ def _narrative_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic
             if not is_hidden(cell): problems.extend(_example_antipatterns(cell, rel, ch.title))
             names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
             for nm in names: other_refs.setdefault(nm, set()).add(ch.title)
-    for ch in chaps: problems.extend(_chapter_narrative(ch, other_refs, rel))
+    for ch in chaps: problems.extend(_chapter_narrative(ch, semantics[ch.start:ch.end], other_refs, rel))
     return problems
 
 # %% #327a11a7

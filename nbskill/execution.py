@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from execnb.shell import CaptureShell
 from fastcore.nbio import does_cell_eval, fm_default_eval, nb_frontmatter, read_nb, write_nb
-from .core import cell_source, chapters, notebook_paths, project_root, source_hash
+from .core import cell_source, chapters, find_cell_idx, notebook_paths, project_root, source_hash
 from .state import notebook_state
 
 # %% #484c2c85
@@ -90,7 +90,7 @@ def _end_index(nb, chapter: str | None, through: str | None) -> int:
         matched = [ch for ch in chaps if ch.title.lower() == needle] or [ch for ch in chaps if needle in ch.title.lower()]
         if not matched: raise ValueError(f"Chapter {chapter!r} not found; available: {[c.title for c in chaps]}")
         return matched[0].end
-    if through: return _find_idx(nb, through) + 1
+    if through: return find_cell_idx(nb, through) + 1
     return len(nb.cells)
 
 # %% #ce200e19

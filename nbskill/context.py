@@ -14,8 +14,8 @@ from pathlib import Path
 
 from fastcore.nbio import read_nb
 
-from .core import (_has_assertion, cell_defs, cell_directives, cell_source, chapters, exported_py_path,
-    heading_info, is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, source_hash)
+from .core import (_has_assertion, cell_defs, cell_directives, cell_source, chapters, directive_enabled,
+    exported_py_path, heading_info, is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, source_hash, strip_directives)
 from .graph import nb_graph
 from .state import cell_dependencies, notebook_state
 
@@ -55,34 +55,43 @@ def _semantic_definitions(cell):
 
 
 # %% #d35385b8
-def _semantic_instances(body, known, instances):
-    for node in body:
-        if not isinstance(node, ast.Assign): continue
-        cls = ast.unparse(node.value.func) if isinstance(node.value, ast.Call) else ""
-        for target in node.targets:
-            if not isinstance(target, ast.Name): continue
-            instances.pop(target.id, None)
-            if cls in known and "." not in cls: instances[target.id] = cls
+def _call_class(expr, classes, factories):
+    if not isinstance(expr, ast.Call): return ""
+    fn = ast.unparse(expr.func)
+    return fn if fn in classes else factories.get(fn) or (fn.split(".", 1)[0] if "." in fn and fn.split(".", 1)[0] in classes else "")
+
+def _semantic_instances(body, classes, instances, factories):
+    pairs = [(t, n.value) for n in body if isinstance(n, ast.Assign) for t in n.targets]
+    pairs += [(it.optional_vars, it.context_expr) for n in body if isinstance(n, ast.With) for it in n.items]
+    for target, expr in pairs:
+        if not isinstance(target, ast.Name): continue
+        instances.pop(target.id, None)
+        if cls := _call_class(expr, classes, factories): instances[target.id] = cls
 
 
 # %% #448587e5
-def _semantic_refs(tree, known, instances):
+def _semantic_refs(tree, known, instances, unique_methods):
     refs = set()
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Name, ast.Attribute)) or not isinstance(node.ctx, ast.Load): continue
-        name = ast.unparse(node)
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            name = f"{instances.get(node.value.id, node.value.id)}.{node.attr}"
-        if name in known: refs.add(name)
+        if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name):
+                cand = f"{instances.get(node.value.id, node.value.id)}.{node.attr}"
+                if cand in known: refs.add(cand)
+                elif node.value.id not in instances and node.attr in unique_methods: refs.add(unique_methods[node.attr])
+            elif node.attr in unique_methods: refs.add(unique_methods[node.attr])
+        elif node.id in known: refs.add(node.id)
     return refs
 
 # %% #977985ed
-def _semantic_markdown(cell, row, known, section_intro, idx, ch, rows):
-    if {"export", "exportd"} & cell_directives(cell).keys(): row.roles.append("doc_export")
+def _semantic_markdown(cell, row, known, section_intro, idx, ch, rows, classes):
+    if directive_enabled(cell_directives(cell), "export", "exportd"): row.roles.append("doc_export")
     if heading_info(cell):
         row.roles.append("heading")
         return
-    refs = sorted(set(re.findall(r"`([A-Za-z_]\w*(?:\.\w+)*)`", cell_source(cell))) & known)
+    body = strip_directives(cell_source(cell)).strip()
+    if not body: return
+    refs = sorted(set(re.findall(r"`([A-Za-z_]\w*(?:\.\w+)*)`", body)) & known)
     row.describes = refs
     row.roles.append("cell_description" if refs or not section_intro else "section_description")
     if not refs and not section_intro:
@@ -90,7 +99,7 @@ def _semantic_markdown(cell, row, known, section_intro, idx, ch, rows):
         if len(adjacent) == 1:
             row.describes = rows[adjacent[0]].defines.copy()
             row.inferred.append("describes")
-    row.belongs_to = sorted({n.split(".")[0] for n in row.describes if "." in n})
+    row.belongs_to = sorted({n.split(".")[0] for n in row.describes if "." in n} | (set(row.describes) & classes))
 
 # %% #56e15699
 def _semantic_dependencies(cell, row, bindings):
@@ -99,26 +108,37 @@ def _semantic_dependencies(cell, row, bindings):
     bindings.update({n: row.cell_id for n in defines})
 
 # %% #5d3c9ff6
-def _semantic_code(cell, row, known, instances, bindings):
+def _semantic_code(cell, row, known, instances, bindings, classes, factories, unique_methods):
     tree, _ = parse_cell_ast(cell)
     if tree is None: return
-    dirs = cell_directives(cell)
-    if is_exported(cell): row.roles.append("export")
-    if "exportd" in dirs: row.roles.append("doc_export")
+    dirs, is_exp = cell_directives(cell), is_exported(cell)
+    row.roles += [r for r, ok in (("export", is_exp), ("doc_export", directive_enabled(dirs, "exportd"))) if ok]
     body = [n for n in tree.body if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    test_fns = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")]
     if body and all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in body): row.roles.append("imports")
-    _semantic_instances(body, known, instances)
-    refs = _semantic_refs(tree, known, instances)
-    if not is_exported(cell) and body and "imports" not in row.roles:
-        row.roles.append("example" if refs else "setup")
-        row.demonstrates = sorted(refs)
-        if _has_assertion(ast.Module(body=body, type_ignores=[])):
-            row.roles.append("test")
-            row.tests = sorted(refs)
-    row.belongs_to = sorted({n.split(".")[0] for n in row.defines + sorted(refs) if "." in n}
-        | {d.name for d in cell_defs(cell) if d.kind == "class"})
+    _semantic_instances(body, classes, instances, factories)
+    refs = sorted(_semantic_refs(tree, known, instances, unique_methods))
+    if not is_exp and "imports" not in row.roles:
+        if refs and (body or test_fns): row.roles, row.demonstrates = row.roles + ["example"], refs
+        if test_fns or _has_assertion(ast.Module(body=body, type_ignores=[])): row.roles, row.tests = row.roles + ["test"], refs
+        elif body and not refs and "configuration" not in row.roles: row.roles.append("setup")
+    row.belongs_to = sorted({n.split(".")[0] for n in row.defines + refs if "." in n} | ((set(row.defines) | set(refs)) & classes))
     _semantic_dependencies(cell, row, bindings)
 
+
+# %% #c110044c
+def _notebook_class_index(nb, known):
+    code_cells = [c for c in nb.cells if c.get("cell_type") == "code"]
+    classes = {n.split(".")[0] for n in known if "." in n} | {d.name for c in code_cells for d in cell_defs(c) if d.kind == "class"}
+    fns = [n for c in code_cells for t, _ in [parse_cell_ast(c)] if t for n in t.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    factories = {n.name: p for n in fns if n.returns for p in ast.unparse(n.returns).replace(" ", "").split("|") if p in classes}
+    for n in fns:
+        rets = [ast.unparse(s.value.func) for s in ast.walk(n) if isinstance(s, ast.Return) and isinstance(s.value, ast.Call)]
+        if n.name not in factories and rets and rets[0] in classes: factories[n.name] = rets[0]
+    by_method = {}
+    for name in known:
+        if "." in name and not (m := name.split(".", 1)[1]).startswith("__"): by_method.setdefault(m, []).append(name)
+    return classes, factories, {m: owners[0] for m, owners in by_method.items() if len(owners) == 1}
 
 # %% #49e8aa5c
 def cell_semantics(path) -> list[CellSemantics]:
@@ -126,17 +146,17 @@ def cell_semantics(path) -> list[CellSemantics]:
     nb = read_nb(path) if isinstance(path, (str, Path)) else path
     rows = [CellSemantics(str(c.get("id", f"cell-{i}")), defines=_semantic_definitions(c)) for i, c in enumerate(nb.cells)]
     known = {name for row in rows for name in row.defines}
+    classes, factories, unique_methods = _notebook_class_index(nb, known)
     instances, bindings = {}, {}
     for ch in chapters(nb):
         section_intro = True
         for idx in range(ch.start, ch.end):
             cell, row = nb.cells[idx], rows[idx]
-            dirs = cell_directives(cell)
-            if "default_exp" in dirs: row.roles.append("configuration")
+            if "default_exp" in cell_directives(cell): row.roles.append("configuration")
             if cell.get("cell_type") == "code":
-                _semantic_code(cell, row, known, instances, bindings)
+                _semantic_code(cell, row, known, instances, bindings, classes, factories, unique_methods)
                 if row.defines: section_intro = False
-            elif cell.get("cell_type") == "markdown": _semantic_markdown(cell, row, known, section_intro, idx, ch, rows)
+            elif cell.get("cell_type") == "markdown": _semantic_markdown(cell, row, known, section_intro, idx, ch, rows, classes)
     return rows
 
 # %% #da220855
@@ -178,7 +198,9 @@ class ProjectMap:
             if nb.subtitle: lines.append(f"  > {nb.subtitle}")
             for ch in nb.chapters:
                 syms = f": {', '.join(ch.defs)}" if ch.defs else ""
-                lines.append(f"  - {ch.title} [{ch.start}..{ch.end}]{syms}")
+                rbits = ", ".join(f"{k}:{v}" for k, v in ch.roles.items() if k != "heading")
+                rtag = f" ({rbits})" if rbits else ""
+                lines.append(f"  - {ch.title} [{ch.start}..{ch.end}]{rtag}{syms}")
         if len(self.notebooks) > 15: lines.append(f"\n(Tip: {len(self.notebooks)} notebooks — call `nb_arch({self.root!r})` for a compact architecture overview.)")
         return "\n".join(lines) or f"No notebooks under {self.root}"
 
@@ -272,12 +294,12 @@ def _output_preview(cell, max_chars: int = 240) -> str:
     joined = " | ".join(p.strip() for p in parts if p.strip())
     return joined if len(joined) <= max_chars else joined[:max_chars] + "..."
 
-def _cell_view(cell, idx: int, state_map: dict, include_outputs: bool) -> CellView:
-    cid = str(cell.get("id", f"cell-{idx}"))
-    src = cell_source(cell)
+def _cell_view(cell, idx: int, state_map: dict, include_outputs: bool, sem=None) -> CellView:
+    cid, src = str(cell.get("id", f"cell-{idx}")), cell_source(cell)
     st = state_map[cid].state if cid in state_map else ""
     out = _output_preview(cell) if include_outputs else ""
-    return CellView(cid, idx, cell.get("cell_type", "code"), cell_directives(cell), src, source_hash(src), st, out)
+    return CellView(cid, idx, cell.get("cell_type", "code"), cell_directives(cell), src, source_hash(src), st, out,
+        sem.roles if sem else [], sem)
 
 def chapter_context(
     path: str | Path,  # Notebook path
@@ -295,12 +317,8 @@ def chapter_context(
         avail = ", ".join(ch.title for ch in chaps)
         raise ValueError(f"Chapter {chapter!r} not found in {p.name}. Available: {avail}")
     chosen = matched[0]
-    st_map = notebook_state(p).by_id()
-    views = [_cell_view(c, chosen.start + i, st_map, include_outputs) for i, c in enumerate(chosen.cells)]
-    semantic_rows = cell_semantics(nb)
-    for view in views:
-        view.semantics = semantic_rows[view.cell_idx]
-        view.roles = view.semantics.roles
+    st_map, semantic_rows = notebook_state(p).by_id(), cell_semantics(nb)
+    views = [_cell_view(c, chosen.start + i, st_map, include_outputs, semantic_rows[chosen.start + i]) for i, c in enumerate(chosen.cells)]
     return ChapterContext(str(p), chosen.title, views)
 
 # %% #24a103e7
@@ -330,9 +348,11 @@ class SymbolContext:
     patches: list[str] = field(default_factory=list)
     relations: list[str] = field(default_factory=list)
     other_definitions: list[str] = field(default_factory=list)
+    tests: list[CellView] = field(default_factory=list)
+    methods: list[str] = field(default_factory=list)
 
     @property
-    def tests(self) -> list[CellView]: return [c for c in self.examples if "test" in c.roles]
+    def descriptions(self) -> list[CellView]: return self.explanations
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
@@ -340,15 +360,21 @@ class SymbolContext:
 def _fmt_symbol_context(ctx: SymbolContext) -> str:
     lines = [f"# Symbol {ctx.symbol} in {ctx.path} :: {ctx.chapter}"]
     if ctx.other_definitions: lines.append(f"Note: also defined in {', '.join(ctx.other_definitions[:5])}")
-    if ctx.explanations: lines += ["\n## Explanations", *(f"[{c.cell_id}] {c.source}" for c in ctx.explanations)]
+    if ctx.explanations: lines += ["\n## Descriptions", *(f"[{c.cell_id}] {c.source}" for c in ctx.explanations)]
     lines += ["\n## Definition", *(f"[{c.cell_id} hash={c.source_hash} state={c.state}]\n{c.source}" for c in ctx.definitions)]
+    if ctx.methods: lines += ["\n## Methods", *(f"- {m}" for m in ctx.methods[:20])]
     if ctx.patches: lines += ["\n## Effective class API (`@patch` methods)", *(f"- {p}" for p in ctx.patches[:20])]
     if ctx.relations: lines += ["\n## Structural relations", *(f"- {r}" for r in ctx.relations[:15])]
     if ctx.callees: lines += ["\n## Internal callees", *(f"- {cal}" for cal in ctx.callees[:15])]
-    if ctx.examples:
-        lines.append("\n## Nearby examples & checks")
-        for c in ctx.examples: lines.append(f"[{c.cell_id} state={c.state}]\n{c.source}" + (f"\n[output] {c.output}" if c.output else ""))
-    elif ctx.distant_examples:
+    test_ids = {c.cell_id for c in ctx.tests}
+    pure_examples = [c for c in ctx.examples if c.cell_id not in test_ids]
+    if pure_examples:
+        lines.append("\n## Examples")
+        for c in pure_examples: lines.append(f"[{c.cell_id} state={c.state}]\n{c.source}" + (f"\n[output] {c.output}" if c.output else ""))
+    if ctx.tests:
+        lines.append("\n## Tests")
+        for c in ctx.tests: lines.append(f"[{c.cell_id} state={c.state}]\n{c.source}" + (f"\n[output] {c.output}" if c.output else ""))
+    elif not pure_examples and ctx.distant_examples:
         lines.append("\n## Examples\nNone in this chapter (found elsewhere: " + ", ".join(f"{ch}#{cid}" for ch, cid in ctx.distant_examples) + ")")
     if ctx.callers:
         lines.append("\n## Static callers")
@@ -451,6 +477,28 @@ def _collect_symbol_hits(search_path: Path, sym: str):
                 if qn == sym: hits.append((nb_path, nb, idx, cell))
     return all_names, hits
 
+# %% #7ef67fe0
+def _symbol_local_cells(nb, chaps, chap, def_idxs, sym, short_name, semantics, st_map):
+    targets = {sym, short_name}
+    intro = [_cell_view(c, chap.start + k, st_map, False, semantics[chap.start + k]) for k, c in enumerate(chap.cells[:3]) if c.get("cell_type") == "markdown"]
+    expl = [_cell_view(nb.cells[i], i, st_map, False, semantics[i]) for i in range(chap.start, chap.end)
+        if nb.cells[i].get("cell_type") == "markdown" and (targets & set(semantics[i].describes))]
+    if not expl:
+        expl = [_cell_view(nb.cells[i], i, st_map, False, semantics[i]) for i in range(chap.start, chap.end)
+            if nb.cells[i].get("cell_type") == "markdown" and any(abs(i - di) <= 2 for di in def_idxs) and not heading_info(nb.cells[i])]
+    ex_local, test_local, ex_dist = [], [], []
+    for idx, cell in enumerate(nb.cells):
+        if idx in def_idxs or cell.get("cell_type") != "code" or is_exported(cell): continue
+        sem, mentioned = semantics[idx], _cell_mentions_symbol(cell, short_name)
+        rel_ex, rel_test = bool(targets & set(sem.demonstrates)) or mentioned, "test" in sem.roles and (bool(targets & set(sem.tests)) or mentioned)
+        if not (rel_ex or rel_test): continue
+        if chap.start <= idx < chap.end:
+            view = _cell_view(cell, idx, st_map, True, sem)
+            if rel_ex: ex_local.append(view)
+            if rel_test: test_local.append(view)
+        else: ex_dist.append((_chapter_for_idx(chaps, idx).title, str(cell.get("id", ""))))
+    return intro, expl, ex_local, test_local, ex_dist
+
 # %% #028cd279
 def symbol_context(
     target: str,  # Symbol name (e.g. `diff_nb`, `Box.label`) or `notebook.ipynb#symbol`
@@ -458,46 +506,27 @@ def symbol_context(
 ) -> SymbolContext:
     "Return explanation, definition, nearby examples, callers, and freshness for one symbol."
     scope_path = Path(scope).expanduser()
-    if "#" in target:
-        nb_part, sym = target.rsplit("#", 1)
-        search_path = _resolve_nb_target(nb_part.strip(), scope_path)
-    else: sym, search_path = target.strip(), scope_path
+    nb_part, sym = target.rsplit("#", 1) if "#" in target else ("", target)
+    sym, search_path = sym.strip(), _resolve_nb_target(nb_part.strip(), scope_path) if nb_part else scope_path
     short_name = sym.split(".", 1)[-1]
     all_names, hits = _collect_symbol_hits(search_path, sym)
     if not hits:
         close = difflib.get_close_matches(sym, sorted(all_names), n=5)
-        hint = f" Closest: {', '.join(close)}" if close else ""
-        raise ValueError(f"Symbol {sym!r} not found under {search_path}.{hint}")
+        raise ValueError(f"Symbol {sym!r} not found under {search_path}." + (f" Closest: {', '.join(close)}" if close else ""))
     nb_path, nb, first_idx, _ = hits[0]
-    chaps = chapters(nb)
+    chaps, st_map, semantics = chapters(nb), notebook_state(nb_path).by_id(), cell_semantics(nb)
     chap = _chapter_for_idx(chaps, first_idx)
-    st_map = notebook_state(nb_path).by_id()
-    same_nb = [(i, c) for p, _, i, c in hits if p.resolve() == nb_path.resolve()]
-    def_idxs = {i for i, _ in same_nb}
-    defs = [_cell_view(c, i, st_map, False) for i, c in same_nb]
-    intro = [_cell_view(c, chap.start + k, st_map, False) for k, c in enumerate(chap.cells[:3]) if c.get("cell_type") == "markdown"]
-    expl = [_cell_view(nb.cells[i], i, st_map, False) for i in range(chap.start, chap.end)
-        if nb.cells[i].get("cell_type") == "markdown" and any(abs(i - di) <= 2 for di in def_idxs) and not heading_info(nb.cells[i])]
-    semantics = cell_semantics(nb)
-    ex_local, ex_dist = [], []
-    for idx, cell in enumerate(nb.cells):
-        if idx in def_idxs or cell.get("cell_type") != "code" or is_exported(cell): continue
-        if sym not in semantics[idx].demonstrates and not _cell_mentions_symbol(cell, short_name): continue
-        if chap.start <= idx < chap.end: ex_local.append(_cell_view(cell, idx, st_map, True))
-        else: ex_dist.append((_chapter_for_idx(chaps, idx).title, str(cell.get("id", ""))))
-    def_keys = {(str(nb_path.resolve()), d.cell_id) for d in defs}
-    eff_scope = scope_path if scope_path.exists() else nb_path.parent
-    rel_nb = _rel_label(nb_path, project_root(nb_path))
-    other_defs = sorted({f"{_rel_label(p, project_root(nb_path))}#{c.get('id', i)}"
-        for p, _, i, c in hits if p.resolve() != nb_path.resolve()})
+    defs = [_cell_view(c, i, st_map, False, semantics[i]) for p, _, i, c in hits if p.resolve() == nb_path.resolve()]
+    def_idxs, root = {d.cell_idx for d in defs}, project_root(nb_path)
+    intro, expl, ex_local, test_local, ex_dist = _symbol_local_cells(nb, chaps, chap, def_idxs, sym, short_name, semantics, st_map)
+    eff_scope, rel_nb = (scope_path if scope_path.exists() else nb_path.parent), _rel_label(nb_path, root)
+    other_defs = sorted({f"{_rel_label(p, root)}#{c.get('id', i)}" for p, _, i, c in hits if p.resolve() != nb_path.resolve()})
     g_callers, callees, patches, rels = _graph_symbol_details(eff_scope, rel_nb, sym, short_name, {d.cell_id for d in defs})
     seen_c = {(r.path, r.cell_id, r.lineno) for r in g_callers}
-    callers = g_callers + [r for r in _find_callers(short_name, eff_scope, def_keys) if (r.path, r.cell_id, r.lineno) not in seen_c]
-    result = SymbolContext(sym, rel_nb, chap.title, intro, defs, expl, ex_local, ex_dist, callers, callees, patches, rels, other_defs)
-    for view in defs + intro + expl + ex_local:
-        view.semantics = semantics[view.cell_idx]
-        view.roles = view.semantics.roles
-    return result
+    callers = g_callers + [r for r in _find_callers(short_name, eff_scope, {(str(nb_path.resolve()), d.cell_id) for d in defs})
+        if (r.path, r.cell_id, r.lineno) not in seen_c]
+    methods = sorted({m for i in def_idxs for m in _class_method_names(nb.cells[i]) if m.startswith(f"{sym}.")} | {p.split(" ", 1)[0] for p in patches})
+    return SymbolContext(sym, rel_nb, chap.title, intro, defs, expl, ex_local, ex_dist, callers, callees, patches, rels, other_defs, test_local, methods)
 
 # %% #b4011bb4
 @dataclass
@@ -524,6 +553,16 @@ class SearchHits:
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
+# %% #45e545d6
+def _semantic_matches(semantic, role, class_name, symbol, relation, rel_fields) -> bool:
+    if role and role not in semantic.roles: return False
+    if class_name and class_name not in semantic.belongs_to and class_name not in semantic.defines: return False
+    if symbol or relation:
+        vals = {v for f in rel_fields for v in getattr(semantic, f)}
+        if symbol and symbol not in vals: return False
+        if relation and not symbol and not vals: return False
+    return True
+
 # %% #02ced89c
 def search_nb(  # chkstyle: ignore - One bounded traversal implements the search contract.
     pattern: str,  # Regex pattern (smart-case)
@@ -533,27 +572,29 @@ def search_nb(  # chkstyle: ignore - One bounded traversal implements the search
     chapter: str | None = None,  # Optional case-insensitive chapter substring filter
     role: str | None = None,  # Semantic role such as 'test', 'example', or 'doc_export'
     class_name: str | None = None,  # Class owning a definition or referenced method
+    symbol: str | None = None,  # Symbol in defines, describes, demonstrates, tests, or `relation`
+    relation: str | None = None,  # Semantic relation field ('defines', 'belongs_to', 'describes', 'demonstrates', 'tests', 'depends_on')
     limit: int = 30,  # Maximum hits to return
 ) -> SearchHits:
     "Search notebook cell sources with chapter context and stable cell IDs."
+    valid_rels = ("defines", "belongs_to", "describes", "demonstrates", "tests", "depends_on")
+    if relation and relation not in valid_rels: raise ValueError(f"Unknown relation {relation!r}; choose from {valid_rels}")
     flags = 0 if any(ch.isupper() for ch in pattern) else re.IGNORECASE
     rx = re.compile(pattern, flags)
-    p = Path(path).expanduser()
+    p, hits = Path(path).expanduser(), []
     root = project_root(p)
-    hits = []
+    need_sem = bool(role or class_name or symbol or relation)
+    rel_fields = (relation,) if relation else ("defines", "describes", "demonstrates", "tests")
     for nb_path in notebook_paths(p):
-        nb = read_nb(nb_path)
-        rel = _rel_label(nb_path, root)
-        semantics = {s.cell_id: s for s in cell_semantics(nb)} if role or class_name else {}
+        nb, rel = read_nb(nb_path), _rel_label(nb_path, root)
+        sem_rows = cell_semantics(nb) if need_sem else None
         for ch in chapters(nb):
             if chapter and chapter.lower() not in ch.title.lower(): continue
-            for cell in ch.cells:
+            for offset, cell in enumerate(ch.cells):
                 ct = cell.get("cell_type", "")
                 if cell_type and ct != cell_type: continue
+                if need_sem and not _semantic_matches(sem_rows[ch.start + offset], role, class_name, symbol, relation, rel_fields): continue
                 cid = str(cell.get("id", ""))
-                semantic = semantics.get(cid)
-                if role and role not in semantic.roles: continue
-                if class_name and class_name not in semantic.belongs_to: continue
                 for lineno, line in enumerate(cell_source(cell).splitlines(), 1):
                     if rx.search(line):
                         hits.append(SearchHit(rel, ch.title, cid, ct, lineno, line.strip()[:140]))

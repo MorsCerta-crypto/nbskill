@@ -15,8 +15,8 @@ from pathlib import Path
 
 from fastcore.nbio import mk_cell, new_nb, read_nb, validate_nb, write_nb
 
-from .core import (cell_defs, cell_directives, cell_export_kind, cell_source, chapters, generated_owner,
-    is_exported, is_generated_py, package_name, parse_cell_ast, parse_cells, project_root, source_hash, strip_directives)
+from .core import (cell_defs, cell_directives, cell_source, chapters, find_cell_idx, generated_owner,
+    is_exported, is_generated_py, notebook_default_exp, package_name, parse_cell_ast, parse_cells, project_root, source_hash, strip_directives)
 from .state import nb_diff_lines
 
 # %% #bc075bc5
@@ -53,7 +53,7 @@ def _coerce_cell(item):
     return copy.deepcopy(item)
 
 def _build_create_result(p: Path, nb, *, dry_run: bool, source_py: str | None = None) -> CreateResult:
-    default_exp = next((cell_directives(c)["default_exp"] for c in nb.cells if "default_exp" in cell_directives(c)), None)
+    default_exp = notebook_default_exp(nb)
     code_n = sum(c.get("cell_type") == "code" for c in nb.cells)
     chaps = [ch.title for ch in chapters(nb) if ch.title != "Notebook head"]
     cids = [str(c.get("id", f"cell-{i}")) for i, c in enumerate(nb.cells)]
@@ -413,14 +413,6 @@ class EditResult:
 
     def _repr_markdown_(self) -> str: return f"```diff\n{self.diff or '# no changes'}\n```"
 
-def _find_idx(nb, cell_id: str) -> int:
-    ids = [str(c.get("id", "")) for c in nb.cells]
-    if cell_id in ids: return ids.index(cell_id)
-    matches = [i for i, value in enumerate(ids) if value.startswith(cell_id)]
-    if not matches: raise ValueError(f"Cell ID {cell_id!r} not found")
-    if len(matches) > 1: raise ValueError(f"Ambiguous cell ID prefix {cell_id!r}: {[nb.cells[i].id for i in matches]}")
-    return matches[0]
-
 def _check_hash(cell, expected_hash: str | None):
     if not expected_hash: return
     actual = source_hash(cell_source(cell), length=len(expected_hash))
@@ -440,7 +432,7 @@ def _set_meta(nb, op: dict):
     patch = op.get("meta")
     if not isinstance(patch, dict): raise ValueError("set_meta requires a `meta` dict")
     if op.get("cell_id"):
-        cell = nb.cells[_find_idx(nb, op["cell_id"])]
+        cell = nb.cells[find_cell_idx(nb, op["cell_id"])]
         _check_hash(cell, op.get("expected_hash"))
         target = cell
     else: target = nb
@@ -464,7 +456,7 @@ def _split_index(cell, lines: list[str], at_line: int | None, at_sym: str | None
     raise ValueError(f"Top-level symbol {at_sym!r} not found in cell {cell.get('id')}")
 
 def _split_cell(nb, op: dict, inserted: list[str]):
-    idx = _find_idx(nb, op["cell_id"])
+    idx = find_cell_idx(nb, op["cell_id"])
     cell = nb.cells[idx]
     _check_hash(cell, op.get("expected_hash"))
     lines = cell_source(cell).splitlines()
@@ -472,10 +464,12 @@ def _split_cell(nb, op: dict, inserted: list[str]):
     top, bot = "\n".join(lines[:cut]).rstrip(), "\n".join(lines[cut:]).lstrip("\n")
     if not top.strip() or not bot.strip(): raise ValueError("split_cell would produce an empty cell")
     new_meta = copy.deepcopy({k: v for k, v in cell.get("metadata", {}).items() if k not in ("nbskill", "execution")})
-    dirs = {k: v for k, v in cell_directives(cell).items() if k != "default_exp"}
-    if not op.get("preserve_export", True): dirs = {k: v for k, v in dirs.items() if k not in ("export", "exports", "exporti", "exportd")}
-    new_meta["nbdev"] = dirs
-    if op.get("preserve_export", True) and cell.get("cell_type") == "code":
+    nbdev_meta = {k: v for k, v in (new_meta.get("nbdev") or {}).items() if k != "default_exp"}
+    if not op.get("preserve_export", True):
+        nbdev_meta = {k: v for k, v in nbdev_meta.items() if k not in ("export", "exports", "exporti", "exportd")}
+    if nbdev_meta: new_meta["nbdev"] = nbdev_meta
+    else: new_meta.pop("nbdev", None)
+    if op.get("preserve_export", True):
         export_line = next((ln for ln in lines[:cut] if re.match(r"^\s*#\|\s*export[dis]?\b", ln)), "")
         if export_line: bot = f"{export_line}\n{bot}"
     cell.source = top
@@ -501,7 +495,7 @@ def _merged_metadata(nb, idxs):
 def _merge_cells(nb, op: dict):
     raw_ids = op.get("cell_ids") or []
     if len(raw_ids) < 2: raise ValueError("merge_cells requires at least two cell_ids")
-    idxs = [_find_idx(nb, cid) for cid in raw_ids]
+    idxs = [find_cell_idx(nb, cid) for cid in raw_ids]
     if len(set(idxs)) != len(idxs): raise ValueError("merge_cells received duplicate cell_ids")
     eh = op.get("expected_hashes")
     if eh is not None and not isinstance(eh, dict): raise ValueError("expected_hashes must be a dict mapping cell_id to hash")
@@ -510,20 +504,20 @@ def _merge_cells(nb, op: dict):
     ctypes = {nb.cells[i].get("cell_type") for i in idxs}
     if len(ctypes) > 1: raise ValueError(f"Cannot merge mixed cell types: {sorted(ctypes)}")
     first = nb.cells[idxs[0]]
-    exp_kind = cell_export_kind(first)
+    first_dirs = cell_directives(first)
     metadata = _merged_metadata(nb, idxs)
     first.metadata = metadata
     parts = [cell_source(first)]
     for i in idxs[1:]:
         src = cell_source(nb.cells[i])
-        parts.append(strip_directives(src) if exp_kind and cell_export_kind(nb.cells[i]) == exp_kind else src)
+        parts.append(strip_directives(src) if first_dirs else src)
     first.source = op.get("separator", "\n\n").join(p for p in parts if p)
     if first.get("cell_type") == "code": first.outputs, first.execution_count = [], None
     for i in sorted(idxs[1:], reverse=True): nb.cells.pop(i)
 
 # %% #64a8cc98
 def _replace_text(nb, op):
-    idx = _find_idx(nb, op["cell_id"])
+    idx = find_cell_idx(nb, op["cell_id"])
     cell = nb.cells[idx]
     _check_hash(cell, op.get("expected_hash"))
     src, old, new = cell_source(cell), op["old"], op["new"]
@@ -535,7 +529,7 @@ def _replace_text(nb, op):
 
 # %% #0c8c63f6
 def _replace_cell(nb, op):
-    cell = nb.cells[_find_idx(nb, op["cell_id"])]
+    cell = nb.cells[find_cell_idx(nb, op["cell_id"])]
     _check_hash(cell, op.get("expected_hash"))
     cell.source = op["source"]
     if op.get("cell_type"): cell.cell_type = op["cell_type"]
@@ -547,25 +541,25 @@ def _replace_cell(nb, op):
 
 def _insert_cell(nb, op):
     cell = mk_cell(op["source"], cell_type=op.get("cell_type", "code"))
-    if op.get("before"): nb.cells.insert(_find_idx(nb, op["before"]), cell)
-    elif op.get("after"): nb.cells.insert(_find_idx(nb, op["after"]) + 1, cell)
+    if op.get("before"): nb.cells.insert(find_cell_idx(nb, op["before"]), cell)
+    elif op.get("after"): nb.cells.insert(find_cell_idx(nb, op["after"]) + 1, cell)
     else: nb.cells.append(cell)
     return str(cell.get("id", ""))
 
 # %% #2ab36b65
 def _delete_cell(nb, op):
-    idx = _find_idx(nb, op["cell_id"])
+    idx = find_cell_idx(nb, op["cell_id"])
     _check_hash(nb.cells[idx], op.get("expected_hash"))
     nb.cells.pop(idx)
 
 
 def _move_cell(nb, op):
-    idx = _find_idx(nb, op["cell_id"])
+    idx = find_cell_idx(nb, op["cell_id"])
     anchor = op.get("before") or op.get("after")
-    if anchor and _find_idx(nb, anchor) == idx: return
+    if anchor and find_cell_idx(nb, anchor) == idx: return
     cell = nb.cells.pop(idx)
-    if op.get("before"): nb.cells.insert(_find_idx(nb, op["before"]), cell)
-    elif op.get("after"): nb.cells.insert(_find_idx(nb, op["after"]) + 1, cell)
+    if op.get("before"): nb.cells.insert(find_cell_idx(nb, op["before"]), cell)
+    elif op.get("after"): nb.cells.insert(find_cell_idx(nb, op["after"]) + 1, cell)
     else: nb.cells.append(cell)
 
 # %% #32eab99e

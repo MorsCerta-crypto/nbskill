@@ -273,3 +273,97 @@ def test_split_merge_meta_exec_nbs_and_strict_review(tmp_path):
     r3 = nbs.exec_nbs(tmp_path, only_dirty=True, stop_on_error=True)
     assert not r3.ok and len(r3.results) == 1 and len(r3.skipped) == 1
     with pytest.raises(RuntimeError): nbs.review_nb(nb2, include_style=False, strict=True)
+
+
+def test_fastship_metadata_participation_and_structural_edits(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n')
+    for d in ("ship", "demo"): (tmp_path / d).mkdir()
+    nb_path = tmp_path / "ship/00_book.ipynb"
+    write_nb(new_nb([
+        mk_cell("# Book", "markdown"), mk_cell("> Workbook ops.", "markdown"),
+        mk_cell("## Run", "markdown"), mk_cell("Explain run.", "markdown"),
+        mk_cell("x = 1", metadata={"nbdev": {"export": "false"}}),
+        mk_cell("raise RuntimeError('nb default')"),
+        mk_cell("raise RuntimeError('tag')", metadata={"nbdev": {"eval": "true"}, "tags": ["skip-execution"]}),
+        mk_cell("#| export other\ndef run(v): return v + 1", metadata={"nbdev": {"eval": "true"}}),
+        mk_cell("assert run(1) == 2\nrun(1)", metadata={"nbdev": {"eval": "true"}}),
+    ], meta={"nbdev": {"default_exp": "book", "eval": "false"}}), nb_path)
+
+    from nbskill.core import is_exported, notebook_default_exp
+    nb = read_nb(nb_path)
+    assert notebook_default_exp(nb) == "book" and not is_exported(nb.cells[4])
+    res_through = nbs.exec_nb(nb_path, through=nb.cells[7].id[:4], save_outputs=False)
+    assert res_through.ok and res_through.executed_ids == [nb.cells[7].id]
+    res_full = nbs.exec_nb(nb_path)
+    assert res_full.ok and len(res_full.executed_ids) == 2 and len(res_full.skipped_ids) == 3
+    assert nbs.exec_nbs(nb_path, only_dirty=True).skipped == [str(nb_path)]
+    assert "unsupported-export-target" in {d.code for d in nbs.review_nb(nb_path, include_style=False, include_arch=False).diagnostics}
+
+    split_nb = tmp_path / "ship/01_split.ipynb"
+    write_nb(new_nb([
+        mk_cell("a = 1\nb = 2", metadata={"nbdev": {"export": "true"}, "tags": ["core"]}),
+        mk_cell("#| export\nc = 3\nd = 4"),
+        mk_cell("plain = 1\nmore = 2"),
+        mk_cell("#| export\nFirst doc.", "markdown"),
+        mk_cell("#| export\nSecond doc.", "markdown"),
+    ]), split_nb)
+    c_meta, c_src, c_plain, m1, m2 = read_nb(split_nb).cells
+    ops = [dict(op="split_cell", cell_id=c_meta.id, at_line=2), dict(op="split_cell", cell_id=c_src.id, at_line=3),
+        dict(op="split_cell", cell_id=c_plain.id, at_line=2), dict(op="merge_cells", cell_ids=[m1.id, m2.id])]
+    nbs.edit_nb(split_nb, ops)
+    cells = read_nb(split_nb).cells
+    assert cells[1].metadata == {"nbdev": {"export": "true"}, "tags": ["core"]}
+    assert "nbdev" not in cells[3].metadata and cells[3].source.startswith("#| export\nd = 4")
+    assert "nbdev" not in cells[5].metadata
+    assert cells[-1].source.count("#| export") == 1
+
+
+def test_cell_semantics_and_tool_integration(tmp_path):
+    nb_path = tmp_path / "00_workbook.ipynb"
+    no_id = mk_cell("tmp_val = 1")
+    no_id.pop("id", None)
+    write_nb(new_nb([
+        mk_cell("#| default_exp wb"),
+        mk_cell("# Workbook", "markdown"), mk_cell("> Workbook model.", "markdown"),
+        mk_cell("## Workbook", "markdown"),
+        mk_cell("Manage and save a workbook.", "markdown"),
+        mk_cell("#| export\nimport os"),
+        mk_cell("class Workbook:\n    def __init__(self): self.saved = False", metadata={"nbdev": {"export": "true"}}),
+        mk_cell("Persist changes with `Workbook.save`.", "markdown", metadata={"nbdev": {"export": "true"}}),
+        mk_cell("@patch\ndef save(self: Workbook): self.saved = True; return True", metadata={"nbdev": {"export": "true"}}),
+        mk_cell("def open_wb() -> Workbook:\n    return Workbook()", metadata={"nbdev": {"export": "true"}}),
+        mk_cell("#| exportd\nwb = open_wb()\nassert wb.save()"),
+        mk_cell("def test_save_flag():\n    wb = open_wb()\n    assert wb.save()"),
+        no_id,
+    ]), nb_path)
+
+    rows = nbs.cell_semantics(nb_path)
+    assert "configuration" in rows[0].roles and "heading" in rows[3].roles and "section_description" in rows[4].roles
+    assert {"export", "imports"} <= set(rows[5].roles)
+    assert {"doc_export", "cell_description"} <= set(rows[7].roles) and rows[7].describes == ["Workbook.save"] and rows[7].belongs_to == ["Workbook"]
+    assert rows[8].defines == ["Workbook.save"] and rows[8].belongs_to == ["Workbook"]
+    assert {"doc_export", "example", "test"} <= set(rows[10].roles) and "Workbook.save" in rows[10].tests and "Workbook" in rows[10].belongs_to
+    assert "test" in rows[11].roles and "Workbook.save" in rows[11].tests
+    assert rows[12].roles == ["setup"]
+
+    cls_ctx = nbs.symbol_context("Workbook", scope=nb_path)
+    save_ctx = nbs.symbol_context("Workbook.save", scope=nb_path)
+    assert {"Workbook.__init__", "Workbook.save"} <= set(cls_ctx.methods)
+    assert save_ctx.descriptions and len(save_ctx.tests) == 2
+    assert "## Descriptions" in str(save_ctx) and "## Tests" in str(save_ctx)
+
+    assert nbs.search_nb("save", nb_path, role="test").hits
+    assert nbs.search_nb(".", nb_path, role="example", class_name="Workbook").hits
+    assert nbs.search_nb(".", nb_path, symbol="Workbook.save", relation="tests").hits
+    assert nbs.search_nb("tmp_val", nb_path, role="setup").hits
+    with pytest.raises(ValueError, match="Unknown relation"): nbs.search_nb(".", nb_path, relation="invalid")
+
+    assert "export:" in str(nbs.nb_map(nb_path))
+    ch_txt = str(nbs.chapter_context(nb_path, "Workbook"))
+    assert "roles=doc_export,example,test" in ch_txt and "tests=Workbook.save" in ch_txt
+
+    blank_nb = new_nb([mk_cell("## Empty", "markdown"), mk_cell("   ", "markdown"), mk_cell("#| export\ndef f(): return 1")])
+    assert nbs.cell_semantics(blank_nb)[1].roles == []
+    blank_p = tmp_path / "blank.ipynb"
+    write_nb(blank_nb, blank_p)
+    assert "chapter-missing-explanation" in {d.code for d in nbs.review_nb(blank_p, include_style=False, include_arch=False).diagnostics}

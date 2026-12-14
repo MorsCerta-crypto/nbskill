@@ -550,11 +550,11 @@ wheels = [
 
 [[package]]
 name = "fastcore"
-version = "2.3.14"
+version = "2.3.20"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a8/a1/41e547ebe7b834e4f059a01577f5c5a7782964cace4e5a2614da0da9804b/fastcore-2.3.14.tar.gz", hash = "sha256:6d3f8d938b483df30e17767ec5879a28fc6c29755e0be3c08973b614655add09", size = 158145, upload-time = "2026-12-02T20:14:06.18Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/79/64d94b912c44eabeff4499bb79ced85c9a4c46c9a14446fa8d0abd47b71f/fastcore-2.3.20.tar.gz", hash = "sha256:0e50ffbcdcff9be7b74ed4b4916a88d3c4b7adddab9d923605a2db9dc1a36f7d", size = 163610, upload-time = "2026-12-13T06:42:20.408Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/29/1d/f68830caaa31f430d391e776194268ff4e4ab6d6931d5147b4378f526851/fastcore-2.3.14-py3-none-any.whl", hash = "sha256:0605141500b47173b0a2c61dde2914dd430a02544bc71a7aa813d0ddb2e5ff8a", size = 166575, upload-time = "2026-12-02T20:14:04.208Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/3c/c952a4495faa3fee58733a29968137fc061d38ed26c5f0221d264b1bab22/fastcore-2.3.20-py3-none-any.whl", hash = "sha256:bc9886f1b6a56cb3fe8b25cb56bcd0e25414a75a3e11f75f672a9a16157a1ba8", size = 171995, upload-time = "2026-12-13T06:42:18.643Z" },
 ]
 
 [[package]]
@@ -1401,7 +1401,7 @@ dev = [
 requires-dist = [
     { name = "execnb", specifier = ">=0.4.1" },
     { name = "fastaistyle", specifier = ">=0.0.23" },
-    { name = "fastcore", specifier = ">=2.3.13" },
+    { name = "fastcore", specifier = ">=2.3.20" },
     { name = "fastship", specifier = ">=0.1.25" },
     { name = "pyskills", specifier = ">=0.0.45" },
 ]

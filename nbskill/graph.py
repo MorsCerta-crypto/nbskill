@@ -14,8 +14,8 @@ from pathlib import Path
 
 from fastcore.nbio import read_nb
 
-from .core import (cell_defs, cell_directives, cell_export_kind, cell_export_module, cell_imports,
-    cell_source, chapters, handwritten_py_paths, is_exported, notebook_export_targets, notebook_paths,
+from .core import (cell_defs, cell_export_kind, cell_export_module, cell_imports,
+    cell_source, chapters, handwritten_py_paths, is_exported, notebook_default_exp, notebook_export_targets, notebook_paths,
     package_name, parse_cell_ast, project_root)
 
 # %% #1d384705
@@ -418,7 +418,7 @@ def _index_notebooks(g: ProjectGraph, root: Path, nb_files: list[Path]) -> dict:
         chaps = chapters(nb)
         ch_by_idx = {i: ch.title for ch in chaps for i in range(ch.start, ch.end)}
         targets = notebook_export_targets(np, nb)
-        default_exp = next((cell_directives(c)["default_exp"] for c in nb.cells if "default_exp" in cell_directives(c)), None)
+        default_exp = notebook_default_exp(nb)
         exp_mods = sorted({_qual_mod(g.package, m) for m in targets})
         g.modules[rel] = ModuleNode(rel, str(np.resolve()), "library" if exp_mods else "unexported_nb", title, sub, exp_mods,
             [ch.title for ch in chaps if ch.title != "Notebook head" or ch.defs], len(nb.cells))

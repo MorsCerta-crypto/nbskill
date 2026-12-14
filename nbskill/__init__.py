@@ -47,4 +47,4 @@ For raw graph serialization (`.to_mermaid()`, `.to_json()`), import `nb_graph` f
 - `05_work.ipynb`: notebook creation, Python conversion, atomic edits, and skill installation.
 - `nbskill/skill.py`: pure-Python `nbskill.skill` Pyskill entry point and authoring contract."""
 
-__version__ = "0.0.28"
+__version__ = "0.0.29"

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastcore.nbio import read_nb
 
-from .core import (cell_defs, cell_directives, cell_export_module, cell_imports, cell_source, chapters,
+from .core import (_has_assertion, cell_defs, cell_directives, cell_export_module, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
     notebook_export_targets, notebook_paths, parse_cell_ast, project_root)
 from .graph import ProjectGraph, nb_graph
@@ -162,7 +162,7 @@ def _structure_problems(nb_path: Path, nb, rel: str, ch_map: dict[int, str], *, 
 _BUILTINS = frozenset(dir(builtins))  # chkstyle: ignore - Call extraction and later binding detection precede their shared lesson.
 _SHORT_SCRATCH = frozenset({"nb", "df", "ax", "fn", "ch", "st", "ts", "ok", "res", "out", "tmp", "val", "err", "msg", "src", "txt", "raw", "idx", "row", "col", "key", "cfg", "doc", "ret", "ans"})
 
-def _top_level_calls(tree: ast.Module) -> list[tuple[str, int]]:
+def _top_level_calls(tree: ast.Module) -> list[tuple]:
     calls = []
     def walk(node):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)): return
@@ -233,17 +233,6 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
     return problems
 
 # %% #d8ed00da
-_ASSERT_FUNCS = frozenset({"test_eq", "test_ne", "test_fail", "expect_fail", "test_close", "test_is", "test_stdout", "test_warns", "test_shuffled", "test"})
-
-def _has_assertion(tree: ast.Module) -> bool:
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assert): return True
-        if isinstance(node, ast.Call):
-            fn = node.func
-            name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
-            if name in _ASSERT_FUNCS: return True
-    return False
-
 def _cell_refs_any(tree: ast.Module, names: set[str]) -> bool:
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id in names: return True
@@ -261,6 +250,29 @@ def _example_antipatterns(cell, rel: str, ch: str) -> list[Diagnostic]:
     if any(isinstance(stmt, ast.Try) for stmt in tree.body):
         found.append(_diag("example-try-except", "narrative", rel, "Example cell uses top-level `try`/`except`", cell=cell, chapter=ch, hint="Use `expect_fail` or `test_fail` to demonstrate expected errors concisely"))
     return found
+
+# %% #d3ffcbd1
+def _chapter_narrative(ch, other_refs, rel):
+    problems = []
+    pub_fns = [d.name for c in ch.cells if is_exported(c) for d in cell_defs(c) if d.is_public and d.kind != "class"]
+    pub_all = set(ch.defs)
+    if not pub_all: return problems
+    has_expl = any(c.get("cell_type") == "markdown" and not heading_info(c) and cell_source(c).strip() for c in ch.cells)
+    if not has_expl:
+        problems.append(_diag("chapter-missing-explanation", "narrative", rel, f"Chapter `{ch.title}` exports {sorted(pub_all)} without a Markdown explanation", cell=ch.cells[0], chapter=ch.title, hint="Add a concise explanation stating what the chapter solves and its contract"))
+    lesson_trees = [t for c in ch.cells if c.get("cell_type") == "code" and not is_exported(c) for t, _ in [parse_cell_ast(c)] if t is not None]
+    vis_trees = [t for c in ch.cells if c.get("cell_type") == "code" and not is_exported(c) and not is_hidden(c) for t, _ in [parse_cell_ast(c)] if t is not None]
+    if pub_fns:
+        fn_set = set(pub_fns)
+        if not any(_cell_refs_any(t, fn_set) for t in vis_trees):
+            elsewhere = sorted({t for nm in fn_set for t in other_refs.get(nm, set()) if t != ch.title})
+            if elsewhere:
+                problems.append(_diag("distant-example", "narrative", rel, f"Chapter `{ch.title}` has no local example for {pub_fns} (referenced only in {elsewhere})", cell=ch.cells[0], chapter=ch.title, hint="Place a compact visible example beside the implementation in this chapter"))
+            else:
+                problems.append(_diag("chapter-missing-example", "narrative", rel, f"Chapter `{ch.title}` exports {pub_fns} without a visible example", cell=ch.cells[0], chapter=ch.title, hint="Add a small visible example demonstrating the chapter's behavior"))
+        if not any(_has_assertion(t) for t in lesson_trees):
+            problems.append(_diag("chapter-missing-assertion", "narrative", rel, f"Chapter `{ch.title}` exports {pub_fns} without an assertion", cell=ch.cells[0], chapter=ch.title, hint="Add a focused assertion checking the chapter's central guarantee"))
+    return problems
 
 # %% #6a792051
 def _hide_balance_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:  # chkstyle: ignore - Chapter literacy and visibility are demonstrated together below.
@@ -281,6 +293,7 @@ def _hide_balance_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnos
         problems.append(_diag("hidden-implementation-run", "narrative", rel, f"{len(run)} consecutive `#| hide` code cells with no visible narrative", cell=run[0][1], chapter=ch_map.get(run[0][0], ""), hint="Expose key helpers in narrative order or simplify the module"))
     return problems
 
+# %% #3a210aad
 def _narrative_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:
     problems = _hide_balance_problems(nb, rel, ch_map)
     chaps = chapters(nb)
@@ -293,26 +306,21 @@ def _narrative_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic
             if not is_hidden(cell): problems.extend(_example_antipatterns(cell, rel, ch.title))
             names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
             for nm in names: other_refs.setdefault(nm, set()).add(ch.title)
-    for ch in chaps:
-        pub_fns = [d.name for c in ch.cells if is_exported(c) for d in cell_defs(c) if d.is_public and d.kind != "class"]
-        pub_all = set(ch.defs)
-        if not pub_all: continue
-        has_expl = any(c.get("cell_type") == "markdown" and not heading_info(c) and cell_source(c).strip() for c in ch.cells)
-        if not has_expl:
-            problems.append(_diag("chapter-missing-explanation", "narrative", rel, f"Chapter `{ch.title}` exports {sorted(pub_all)} without a Markdown explanation", cell=ch.cells[0], chapter=ch.title, hint="Add a concise explanation stating what the chapter solves and its contract"))
-        lesson_trees = [t for c in ch.cells if c.get("cell_type") == "code" and not is_exported(c) for t, _ in [parse_cell_ast(c)] if t is not None]
-        vis_trees = [t for c in ch.cells if c.get("cell_type") == "code" and not is_exported(c) and not is_hidden(c) for t, _ in [parse_cell_ast(c)] if t is not None]
-        if pub_fns:
-            fn_set = set(pub_fns)
-            if not any(_cell_refs_any(t, fn_set) for t in vis_trees):
-                elsewhere = sorted({t for nm in fn_set for t in other_refs.get(nm, set()) if t != ch.title})
-                if elsewhere:
-                    problems.append(_diag("distant-example", "narrative", rel, f"Chapter `{ch.title}` has no local example for {pub_fns} (referenced only in {elsewhere})", cell=ch.cells[0], chapter=ch.title, hint="Place a compact visible example beside the implementation in this chapter"))
-                else:
-                    problems.append(_diag("chapter-missing-example", "narrative", rel, f"Chapter `{ch.title}` exports {pub_fns} without a visible example", cell=ch.cells[0], chapter=ch.title, hint="Add a small visible example demonstrating the chapter's behavior"))
-            if not any(_has_assertion(t) for t in lesson_trees):
-                problems.append(_diag("chapter-missing-assertion", "narrative", rel, f"Chapter `{ch.title}` exports {pub_fns} without an assertion", cell=ch.cells[0], chapter=ch.title, hint="Add a focused assertion checking the chapter's central guarantee"))
+    for ch in chaps: problems.extend(_chapter_narrative(ch, other_refs, rel))
     return problems
+
+# %% #327a11a7
+def _scan_refs(tree, is_test_scope, all_refs, test_refs, cls_members):
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef): continue
+        for item in node.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)): cls_members[node.name].add(item.name)
+            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name): cls_members[node.name].add(item.target.id)
+            elif isinstance(item, ast.Assign): cls_members[node.name].update(t.id for t in item.targets if isinstance(t, ast.Name))
+    refs = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    refs.update(n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute))
+    all_refs.update(refs)
+    if is_test_scope: test_refs.update(refs)
 
 # %% #7e08a2a5
 _MD_NB_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#\s]+\.ipynb)(?:#[^)]*)?\)")  # chkstyle: ignore - Reference collection and reachability are read together before the architecture example.
@@ -320,22 +328,6 @@ _MD_NB_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#\s]+\.ipynb)(?:#[^)]*)?\)")  # ch
 def _collect_project_refs(g: ProjectGraph) -> tuple[set, set, dict]:
     "Return `(all_code_refs, test_or_lesson_refs, class_members)` across notebooks and handwritten `.py`."
     all_refs, test_refs, cls_members = set(), set(), defaultdict(set)
-    def _scan_tree(tree: ast.Module, is_test_scope: bool):
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef):
-                for item in node.body:
-                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)): cls_members[node.name].add(item.name)
-                    elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name): cls_members[node.name].add(item.target.id)
-                    elif isinstance(item, ast.Assign):
-                        for t in item.targets:
-                            if isinstance(t, ast.Name): cls_members[node.name].add(t.id)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name):
-                all_refs.add(node.id)
-                if is_test_scope: test_refs.add(node.id)
-            elif isinstance(node, ast.Attribute):
-                all_refs.add(node.attr)
-                if is_test_scope: test_refs.add(node.attr)
     for mod in g.modules.values():
         p = Path(mod.abs_path)
         if not p.is_file(): continue
@@ -343,11 +335,11 @@ def _collect_project_refs(g: ProjectGraph) -> tuple[set, set, dict]:
             for cell in read_nb(p).cells:
                 if cell.get("cell_type") != "code": continue
                 tree, _ = parse_cell_ast(cell)
-                if tree is not None: _scan_tree(tree, not is_exported(cell))
+                if tree is not None: _scan_refs(tree, not is_exported(cell), all_refs, test_refs, cls_members)
         elif p.suffix == ".py":
             try: tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
             except SyntaxError: continue
-            _scan_tree(tree, mod.role == "test")
+            _scan_refs(tree, mod.role == "test", all_refs, test_refs, cls_members)
     for s in g.symbols.values():
         if s.kind == "patch" and s.receiver: cls_members[s.receiver].add(s.name)
     return all_refs, test_refs, cls_members
@@ -367,6 +359,21 @@ def _exercised_symbols(g: ProjectGraph, test_refs: set) -> set[str]:
                 exercised.add(nxt)
                 stack.append(nxt)
     return exercised
+
+# %% #ba7ba33c
+def _notebook_link_problems(nb, p, root, rel, seen):
+    problems = []
+    ch_map = _chapter_map(nb)
+    for idx, cell in enumerate(nb.cells):
+        if cell.get("cell_type") != "markdown": continue
+        src, ch = cell_source(cell), ch_map.get(idx, "")
+        for target in _MD_NB_LINK_RE.findall(src):
+            if target.startswith(("http://", "https://")) or (p.parent / target).is_file() or (root / target).is_file(): continue
+            key = (rel, str(cell.get("id", "")), target)
+            if key not in seen:
+                seen.add(key)
+                problems.append(_diag("stale-doc-ref", "architecture", rel, f"Markdown link points to missing notebook `{target}`", cell=cell, chapter=ch, hint="Update or remove the broken notebook link"))
+    return problems
 
 # %% #6a9a362d
 def _doc_ref_message(ref: str, g: ProjectGraph, known_mods: set, known_syms: set, known_classes: set, cls_members: dict):
@@ -391,16 +398,7 @@ def _stale_doc_problems(g: ProjectGraph, root: Path, cls_members: dict) -> list[
         p = Path(mod.abs_path)
         if not p.is_file(): continue
         nb = read_nb(p)
-        ch_map = _chapter_map(nb)
-        for idx, cell in enumerate(nb.cells):
-            if cell.get("cell_type") != "markdown": continue
-            src, ch = cell_source(cell), ch_map.get(idx, "")
-            for target in _MD_NB_LINK_RE.findall(src):
-                if target.startswith(("http://", "https://")) or (p.parent / target).is_file() or (root / target).is_file(): continue
-                key = (rel, str(cell.get("id", "")), target)
-                if key not in seen:
-                    seen.add(key)
-                    problems.append(_diag("stale-doc-ref", "architecture", rel, f"Markdown link points to missing notebook `{target}`", cell=cell, chapter=ch, hint="Update or remove the broken notebook link"))
+        problems.extend(_notebook_link_problems(nb, p, root, rel, seen))
         for ref, cid, ch in g.doc_refs.get(rel, ()):
             key = (rel, cid, ref)
             if key in seen: continue
@@ -409,6 +407,26 @@ def _stale_doc_problems(g: ProjectGraph, root: Path, cls_members: dict) -> list[
                 seen.add(key)
                 message, hint = finding
                 problems.append(Diagnostic("stale-doc-ref", "architecture", "warning", rel, message, cid, ch, 0, hint))
+    return problems
+
+# %% #52794615
+def _symbol_architecture_problems(g, all_refs, exercised):
+    problems = []
+    for s in g.symbols.values():
+        if not s.node_id.endswith(".ipynb") or not s.module: continue
+        if s.visibility in ("private", "exporti") and not s.name.startswith("__") and s.name not in all_refs:
+            problems.append(Diagnostic("dead-internal-export", "architecture", "warning", s.node_id,
+                f"Internal exported symbol `{s.qualname}` has no references anywhere in the project", s.cell_id, s.chapter, s.lineno, "Remove unused internal helper or inline it"))
+        elif s.visibility == "public" and s.kind != "class" and s.uid not in exercised:
+            problems.append(Diagnostic("untested-public-symbol", "architecture", "warning", s.node_id,
+                f"Public symbol `{s.qualname}` is not exercised in any notebook lesson or test file", s.cell_id, s.chapter, s.lineno, "Exercise the symbol in a chapter lesson or `tests/`"))
+    patch_nbs = defaultdict(set)
+    for s in g.symbols.values():
+        if s.kind == "patch" and s.receiver and s.node_id.endswith(".ipynb"): patch_nbs[s.receiver].add(s.node_id)
+    for cls_name, nbs in sorted(patch_nbs.items()):
+        if len(nbs) >= 3:
+            problems.append(_diag("scattered-patch", "architecture", sorted(nbs)[0],
+                f"Class `{cls_name}` is `@patch`-extended across {len(nbs)} notebooks ({', '.join(sorted(Path(n).name for n in nbs))})", hint="Document the full class API or consolidate closely related patches"))
     return problems
 
 # %% #37aad987
@@ -435,21 +453,7 @@ def _architecture_problems(g: ProjectGraph, root: Path, *, check_orphans: bool =
             problems.append(_diag("layer-inversion", "architecture", src, reason, hint="Keep lower-numbered notebooks free of dependencies on higher-numbered ones"))
     all_refs, test_refs, cls_members = _collect_project_refs(g)
     exercised = _exercised_symbols(g, test_refs)
-    for s in g.symbols.values():
-        if not s.node_id.endswith(".ipynb") or not s.module: continue
-        if s.visibility in ("private", "exporti") and not s.name.startswith("__") and s.name not in all_refs:
-            problems.append(Diagnostic("dead-internal-export", "architecture", "warning", s.node_id,
-                f"Internal exported symbol `{s.qualname}` has no references anywhere in the project", s.cell_id, s.chapter, s.lineno, "Remove unused internal helper or inline it"))
-        elif s.visibility == "public" and s.kind != "class" and s.uid not in exercised:
-            problems.append(Diagnostic("untested-public-symbol", "architecture", "warning", s.node_id,
-                f"Public symbol `{s.qualname}` is not exercised in any notebook lesson or test file", s.cell_id, s.chapter, s.lineno, "Exercise the symbol in a chapter lesson or `tests/`"))
-    patch_nbs = defaultdict(set)
-    for s in g.symbols.values():
-        if s.kind == "patch" and s.receiver and s.node_id.endswith(".ipynb"): patch_nbs[s.receiver].add(s.node_id)
-    for cls_name, nbs in sorted(patch_nbs.items()):
-        if len(nbs) >= 3:
-            problems.append(_diag("scattered-patch", "architecture", sorted(nbs)[0],
-                f"Class `{cls_name}` is `@patch`-extended across {len(nbs)} notebooks ({', '.join(sorted(Path(n).name for n in nbs))})", hint="Document the full class API or consolidate closely related patches"))
+    problems.extend(_symbol_architecture_problems(g, all_refs, exercised))
     return problems + _stale_doc_problems(g, root, cls_members)
 
 # %% #3e10706d

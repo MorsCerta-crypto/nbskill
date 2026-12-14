@@ -75,9 +75,9 @@ res_run
 
 __all__ = ['create_nb', 'py_to_nb', 'edit_nb', 'exec_nb', 'exec_nbs', 'nb_arch', 'impact', 'trace_path', 'nb_map',
            'generated_owner', 'chapter_context', 'symbol_context', 'search_nb', 'review_nb', 'diff_nb',
-           'notebook_state']
+           'notebook_state', 'cell_semantics']
 
-from .context import chapter_context, nb_map, search_nb, symbol_context
+from .context import cell_semantics, chapter_context, nb_map, search_nb, symbol_context
 from .core import generated_owner
 from .graph import impact, nb_arch, trace_path
 from .review import review_nb

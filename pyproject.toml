@@ -18,7 +18,7 @@ classifiers = [
 dependencies = [
     "execnb>=0.4.1",
     "fastaistyle>=0.0.23",
-    "fastcore>=2.3.13",
+    "fastcore>=2.3.20",
     "fastship>=0.1.25",
     "pyskills>=0.0.45",
 ]

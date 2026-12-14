@@ -81,7 +81,7 @@ def _dynamic_reasons(tree: ast.AST) -> list[str]:
     return sorted(reasons)
 
 # %% #86ad037e
-def cell_dependencies(cell) -> tuple[list[str], list[str], list[str]]:
+def cell_dependencies(cell) -> tuple[list, list, list]:
     "Return `(defines, reads, uncertainty)` for one code cell."
     cleaned = clean_python_source(cell_source(cell))
     if not cleaned or not cleaned.strip(): return [], [], []
@@ -132,7 +132,7 @@ _VOLATILE_NB_META = frozenset({"kernelspec", "language_info"})
 def _clean_meta(meta: dict | None, skip: frozenset[str]) -> dict:
     return {k: v for k, v in (meta or {}).items() if k not in skip and v not in ({}, [], None)}
 
-def nb_diff_lines(nb, *, include_markdown: bool = True, include_meta: bool = False) -> list[str]:
+def nb_diff_lines(nb, *, include_markdown: bool = True, include_meta: bool = True) -> list[str]:
     "Render notebook cells into plain lines with stable cell IDs and chapter labels for diffing."
     lines = []
     if include_meta and (nb_m := _clean_meta(nb.get("metadata"), _VOLATILE_NB_META)):

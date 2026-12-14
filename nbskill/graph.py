@@ -388,6 +388,12 @@ def _add_symbol(g: ProjectGraph, s: SymbolNode):
     g.symbols[s.uid] = s
     if s.module: g.mod_exports.setdefault(s.module, {}).setdefault(s.name, []).append(s.uid)
 
+# %% #b106292d
+def _symbol_visibility(definition, export_kind):
+    if not export_kind: return "lesson"
+    if export_kind == "exporti": return "exporti"
+    return "public" if definition.is_public else "private"
+
 # %% #e7330cfd
 def _index_notebook_cells(g: ProjectGraph, rel: str, nb, ch_by_idx: dict, default_exp):
     for idx, cell in enumerate(nb.cells):
@@ -400,7 +406,7 @@ def _index_notebook_cells(g: ProjectGraph, rel: str, nb, ch_by_idx: dict, defaul
         exp_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or "")
         for d in cell_defs(cell):
             qname = f"{d.receiver}.{d.name}" if d.receiver else d.name
-            vis = ("exporti" if exp_kind == "exporti" else ("public" if d.is_public else "private")) if exp_kind else "lesson"
+            vis = _symbol_visibility(d, exp_kind)
             _add_symbol(g, SymbolNode(f"{rel}::{qname}", d.name, qname, d.kind, rel, exp_mod if exp_kind else "",
                 vis, ch, cid, d.lineno, d.receiver, d.bases, d.delegates_to))
 
@@ -438,21 +444,25 @@ def _index_py_files(g: ProjectGraph, root: Path, py_files: list[Path]) -> dict:
     return raw_pys
 
 # %% #de323f9f
-def _propagate_reexports(g: ProjectGraph, raw_cells: dict):
-    for _, (nb, _, default_exp) in raw_cells.items():
-        local_imp = {}
-        for cell in nb.cells:
-            if cell.get("cell_type") != "code" or not is_exported(cell): continue
-            exp_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or "")
-            tree, _ = parse_cell_ast(cell)
-            if tree is None: continue
-            for imp in cell_imports(cell):
-                rm = _resolve_import_mod(imp.module, exp_mod)
-                if not imp.is_star and rm in g.mod_exports and imp.name in g.mod_exports[rm]: local_imp[imp.alias] = g.mod_exports[rm][imp.name]
-            for nm in _extract_reexports(tree):
-                if nm in local_imp and exp_mod:
-                    for uid in local_imp[nm]: g.mod_exports.setdefault(exp_mod, {}).setdefault(nm, []).append(uid)
+def _notebook_reexports(g: ProjectGraph, nb, default_exp):
+    local_imp = {}
+    for cell in nb.cells:
+        if cell.get("cell_type") != "code" or not is_exported(cell): continue
+        exp_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or "")
+        tree, _ = parse_cell_ast(cell)
+        if tree is None: continue
+        for imp in cell_imports(cell):
+            rm = _resolve_import_mod(imp.module, exp_mod)
+            if not imp.is_star and rm in g.mod_exports and imp.name in g.mod_exports[rm]: local_imp[imp.alias] = g.mod_exports[rm][imp.name]
+        for nm in _extract_reexports(tree):
+            if nm in local_imp and exp_mod:
+                for uid in local_imp[nm]: g.mod_exports.setdefault(exp_mod, {}).setdefault(nm, []).append(uid)
 
+def _propagate_reexports(g: ProjectGraph, raw_cells: dict):
+    for nb, _, default_exp in raw_cells.values(): _notebook_reexports(g, nb, default_exp)
+
+
+# %% #6cac7e02
 def _bind_imports(g: ProjectGraph, rel: str, imps: list, cur_mod: str, cid: str, ch: str, is_lib: bool,
     bindings: dict, mod_aliases: dict, imp_adj: dict, add_edge):
     for mod, nm, alias, ln, is_star in imps:
@@ -481,19 +491,42 @@ def _emit_calls(g: ProjectGraph, rel: str, tree, bindings: dict, mod_aliases: di
                 if g.symbols[uid].node_id != rel or g.symbols[uid].cell_id != cid: add_edge(src_key, uid, ekind, "ambiguous", rel, cid, ch, ln)
 
 # %% #755db3ca
+def _symbol_type_edges(s, bindings: dict, by_class: dict, by_name: dict, add_edge):
+    if s.kind == "patch" and s.receiver:
+        for cuid in bindings.get(s.receiver, ()) or by_class.get(s.receiver, ()):
+            add_edge(s.uid, cuid, "patches", "exact" if cuid in bindings.get(s.receiver, ()) else "resolved", s.node_id, s.cell_id, s.chapter, s.lineno)
+    for b in s.bases:
+        bname = b.split(".")[-1]
+        for buid in bindings.get(bname, ()) or by_class.get(bname, ()):
+            add_edge(s.uid, buid, "inherits", "resolved" if buid in bindings.get(bname, ()) else "ambiguous", s.node_id, s.cell_id, s.chapter, s.lineno)
+    if s.delegates_to:
+        dname = s.delegates_to.split(".")[-1]
+        for duid in bindings.get(dname, ()) or by_name.get(dname, ()):
+            add_edge(s.uid, duid, "delegates", "resolved" if duid in bindings.get(dname, ()) else "ambiguous", s.node_id, s.cell_id, s.chapter, s.lineno)
+
 def _emit_type_edges(cell_syms: list, bindings: dict, by_class: dict, by_name: dict, add_edge):
-    for s in cell_syms:
-        if s.kind == "patch" and s.receiver:
-            for cuid in bindings.get(s.receiver, ()) or by_class.get(s.receiver, ()):
-                add_edge(s.uid, cuid, "patches", "exact" if cuid in bindings.get(s.receiver, ()) else "resolved", s.node_id, s.cell_id, s.chapter, s.lineno)
-        for b in s.bases:
-            bname = b.split(".")[-1]
-            for buid in bindings.get(bname, ()) or by_class.get(bname, ()):
-                add_edge(s.uid, buid, "inherits", "resolved" if buid in bindings.get(bname, ()) else "ambiguous", s.node_id, s.cell_id, s.chapter, s.lineno)
-        if s.delegates_to:
-            dname = s.delegates_to.split(".")[-1]
-            for duid in bindings.get(dname, ()) or by_name.get(dname, ()):
-                add_edge(s.uid, duid, "delegates", "resolved" if duid in bindings.get(dname, ()) else "ambiguous", s.node_id, s.cell_id, s.chapter, s.lineno)
+    for symbol in cell_syms: _symbol_type_edges(symbol, bindings, by_class, by_name, add_edge)
+
+# %% #352b4dbc
+def _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, add_edge):
+    nb, ch_by_idx, default_exp = entry
+    bindings, mod_aliases = defaultdict(list), {}
+    for s in g.symbols.values():
+        if s.node_id == rel: bindings[s.name].append(s.uid)
+    for idx, cell in enumerate(nb.cells):
+        if cell.get("cell_type") != "code": continue
+        cid, ch = str(cell.get("id", f"cell-{idx}")), ch_by_idx.get(idx, "")
+        tree, _ = parse_cell_ast(cell)
+        if tree is None: continue
+        exp = is_exported(cell)
+        cur_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or default_exp or "")
+        imps = [(i.module, i.name, i.alias, i.lineno, i.is_star) for i in cell_imports(cell)]
+        _bind_imports(g, rel, imps, cur_mod, cid, ch, exp, bindings, mod_aliases, imp_adj, add_edge)
+        cell_syms = [s for s in g.symbols.values() if s.node_id == rel and s.cell_id == cid]
+        _emit_calls(g, rel, tree, bindings, mod_aliases, {s.name: s.uid for s in cell_syms}, cid, ch, not exp, by_name, patch_names, add_edge)
+        _emit_type_edges(cell_syms, bindings, by_class, by_name, add_edge)
+    for ref, cid, ch in g.doc_refs.get(rel, ()):
+        for uid in by_name.get(ref.split(".")[-1], ()): add_edge(rel, uid, "docs_ref", "exact", rel, cid, ch, 0)
 
 # %% #a0a5ce5d
 def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
@@ -509,24 +542,7 @@ def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
         if src == dst or key in edge_seen: return
         edge_seen.add(key)
         g.edges.append(GraphEdge(src, dst, kind, conf, path, cid, ch, ln))
-    for rel, (nb, ch_by_idx, default_exp) in raw_cells.items():
-        bindings, mod_aliases = defaultdict(list), {}
-        for s in g.symbols.values():
-            if s.node_id == rel: bindings[s.name].append(s.uid)
-        for idx, cell in enumerate(nb.cells):
-            if cell.get("cell_type") != "code": continue
-            cid, ch = str(cell.get("id", f"cell-{idx}")), ch_by_idx.get(idx, "")
-            tree, _ = parse_cell_ast(cell)
-            if tree is None: continue
-            exp = is_exported(cell)
-            cur_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or default_exp or "")
-            imps = [(i.module, i.name, i.alias, i.lineno, i.is_star) for i in cell_imports(cell)]
-            _bind_imports(g, rel, imps, cur_mod, cid, ch, exp, bindings, mod_aliases, imp_adj, _add_edge)
-            cell_syms = [s for s in g.symbols.values() if s.node_id == rel and s.cell_id == cid]
-            _emit_calls(g, rel, tree, bindings, mod_aliases, {s.name: s.uid for s in cell_syms}, cid, ch, not exp, by_name, patch_names, _add_edge)
-            _emit_type_edges(cell_syms, bindings, by_class, by_name, _add_edge)
-        for ref, cid, ch in g.doc_refs.get(rel, ()):
-            for uid in by_name.get(ref.split(".")[-1], ()): _add_edge(rel, uid, "docs_ref", "exact", rel, cid, ch, 0)
+    for rel, entry in raw_cells.items(): _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, _add_edge)
     for rel, (tree, mod, role, imps) in raw_pys.items():
         bindings, mod_aliases = defaultdict(list), {}
         py_owners = {s.name: s.uid for s in g.symbols.values() if s.node_id == rel}
@@ -562,6 +578,18 @@ def nb_graph(
     if use_cache: _GRAPH_CACHE[sig] = g
     return g
 
+# %% #b28019ee
+def _community_lines(communities):
+    lines = []
+    multi = [cm for cm in communities if len(cm.nodes) > 1]
+    shown = multi[:10] if multi else communities[:10]
+    solo = len(communities) - len(multi)
+    lines.append(f"\nSubsystem Communities ({len(shown)} shown{f', {solo} standalone' if multi and solo else ''}):")
+    for cm in shown:
+        syms = f" | key: {', '.join(cm.key_symbols[:4])}" if cm.key_symbols else ""
+        lines.append(f"  - [{cm.id}] {cm.name} ({len(cm.nodes)} nbs, hub={Path(cm.hub).name}){syms}")
+    return lines
+
 # %% #16c7e703
 @dataclass  # chkstyle: ignore - Keep the architecture report and its renderer together before the project example.
 class ArchReport:
@@ -588,14 +616,7 @@ class ArchReport:
         if self.entrypoints:
             lines.append("\nEntrypoints & Facades (highest fan-out):")
             for m in self.entrypoints: lines.append(f"  - {m.id} (out={m.out_degree}, in={m.in_degree}, L{m.layer}): {m.title}")
-        if self.communities:
-            multi = [cm for cm in self.communities if len(cm.nodes) > 1]
-            shown = multi[:10] if multi else self.communities[:10]
-            solo = len(self.communities) - len(multi)
-            lines.append(f"\nSubsystem Communities ({len(shown)} shown{f', {solo} standalone' if multi and solo else ''}):")
-            for cm in shown:
-                syms = f" | key: {', '.join(cm.key_symbols[:4])}" if cm.key_symbols else ""
-                lines.append(f"  - [{cm.id}] {cm.name} ({len(cm.nodes)} nbs, hub={Path(cm.hub).name}){syms}")
+        if self.communities: lines.extend(_community_lines(self.communities))
         if self.layers:
             lines.append("\nDependency Layers (foundation -> top):")
             for lvl in sorted(self.layers):
@@ -670,6 +691,34 @@ class ImpactReport:
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
+# %% #2b244dce
+def _impact_hit(g, edge, hop):
+    symbol = g.symbols.get(edge.src)
+    node_id = symbol.node_id if symbol else edge.src
+    role = g.modules[node_id].role if node_id in g.modules else "unknown"
+    chapter = edge.chapter or (symbol.chapter if symbol else "")
+    cell_id = edge.cell_id or (symbol.cell_id if symbol else "")
+    return ImpactHit(symbol.qualname if symbol else edge.src, node_id, role, hop, edge.kind, edge.confidence, chapter, cell_id)
+
+# %% #f3adedec
+def _impact_hits(g, seed_set, depth, include_ambiguous):
+    rev = defaultdict(list)
+    for e in g.edges:
+        if e.kind != "docs_ref" and (include_ambiguous or e.confidence != "ambiguous"): rev[e.dst].append(e)
+    visited, q, hits = set(seed_set), deque((s, 0) for s in seed_set), []
+    while q:
+        cur, hop = q.popleft()
+        if hop >= depth: continue
+        for e in rev.get(cur, ()):
+            if e.src in visited: continue
+            visited.add(e.src)
+            hit = _impact_hit(g, e, hop + 1)
+            hits.append(hit)
+            q.append((e.src, hop + 1))
+            if e.src in g.symbols and hit.path not in visited: q.append((hit.path, hop + 1))
+    hits.sort(key=lambda h: (h.hop, h.role == "test", h.path, h.target))
+    return hits
+
 # %% #aecad63a
 def _resolve_target_ids(g: ProjectGraph, query: str) -> list[str]:
     q = query.strip()
@@ -704,24 +753,7 @@ def impact(
     seed_set = set(seeds)
     for sid in list(seeds):
         if sid in g.modules: seed_set.update(s.uid for s in g.symbols.values() if s.node_id == sid and s.module)
-    rev = defaultdict(list)
-    for e in g.edges:
-        if e.kind != "docs_ref" and (include_ambiguous or e.confidence != "ambiguous"): rev[e.dst].append(e)
-    visited, q, hits = set(seed_set), deque((s, 0) for s in seed_set), []
-    while q:
-        cur, hop = q.popleft()
-        if hop >= depth: continue
-        for e in rev.get(cur, ()):
-            if e.src in visited: continue
-            visited.add(e.src)
-            sym = g.symbols.get(e.src)
-            nid = sym.node_id if sym else e.src
-            role = g.modules[nid].role if nid in g.modules else "unknown"
-            ch, cid = e.chapter or (sym.chapter if sym else ""), e.cell_id or (sym.cell_id if sym else "")
-            hits.append(ImpactHit(sym.qualname if sym else e.src, nid, role, hop + 1, e.kind, e.confidence, ch, cid))
-            q.append((e.src, hop + 1))
-            if sym and nid not in visited: q.append((nid, hop + 1))
-    hits.sort(key=lambda h: (h.hop, h.role == "test", h.path, h.target))
+    hits = _impact_hits(g, seed_set, depth, include_ambiguous)
     seed_nbs = {g.symbols[s].node_id if s in g.symbols else s for s in seeds if (g.symbols[s].node_id if s in g.symbols else s).endswith(".ipynb")}
     nbs = sorted(seed_nbs | {h.path for h in hits if h.path.endswith(".ipynb")})
     hand, tests = sorted({h.path for h in hits if h.role in ("handwritten_py", "script")}), sorted({h.path for h in hits if h.role == "test"})

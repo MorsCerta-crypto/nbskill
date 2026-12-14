@@ -34,15 +34,8 @@ def source_hash(text: str, length: int | None = 12) -> str:
 # %% #e79a520f
 def cell_directives(cell) -> dict[str, str]:
     "Merge notebook directives from cell metadata and leading `#|` lines (source wins)."
-    meta = (cell.get("metadata", {}) if isinstance(cell, dict) else getattr(cell, "metadata", {})) or {}
-    dirs = {str(k): str(v) for k, v in (meta.get("nbdev") or {}).items()} if isinstance(meta, dict) else {}
-    for line in cell_source(cell).splitlines():
-        s = line.strip()
-        if not s: continue
-        m = _DIRECTIVE_RE.match(s)
-        if not m: break
-        dirs[m.group(1)] = (m.group(2) or "true").strip()
-    return dirs
+    parsed = mk_cell(cell_source(cell), cell_type=cell.get("cell_type", "code"), metadata=cell.get("metadata", {}))
+    return {k: v or "true" for k, v in parsed.directives.items()}
 
 def strip_directives(src: str) -> str:
     "Remove leading `#|` directive lines while keeping the rest of `src` untouched."
@@ -254,6 +247,20 @@ def chapters(nb) -> list[Chapter]:
         defs = [d.name for c in chunk if is_exported(c) for d in cell_defs(c) if d.is_public]
         out.append(Chapter(title, lvl, s, e, chunk, defs))
     return out
+
+# %% #ea888808
+_ASSERT_FUNCS = frozenset({"test_eq", "test_ne", "test_fail", "expect_fail", "test_close", "test_is", "test_stdout", "test_warns", "test_shuffled", "test"})
+
+def _has_assertion(tree: ast.Module) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assert): return True
+        if isinstance(node, ast.Call):
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+            if name in _ASSERT_FUNCS: return True
+    return False
+
+
 
 # %% #777b3209
 _SKIP_DIRS = frozenset({".git", ".venv", "venv", ".worktrees", "_proc", "_docs", "_site", ".ipynb_checkpoints", "__pycache__", "node_modules", "build", "dist"})

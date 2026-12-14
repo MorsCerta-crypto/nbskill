@@ -13,7 +13,7 @@ def test_public_pyskill_surface():
     expected = {"create_nb", "py_to_nb", "edit_nb", "exec_nb", "exec_nbs",
         "nb_arch", "impact", "trace_path", "nb_map", "generated_owner",
         "chapter_context", "symbol_context", "search_nb", "review_nb",
-        "diff_nb", "notebook_state"}
+        "diff_nb", "notebook_state", "cell_semantics"}
     assert set(nbs.__all__) == expected
 
 

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastcore.nbio import read_nb
+from fastcore.tools import lnhash
 
 from .core import (_has_assertion, cell_defs, cell_directives, cell_source, chapters, directive_enabled,
     exported_py_path, heading_info, is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, source_hash, strip_directives)
@@ -256,6 +257,9 @@ class CellView:
     roles: list[str] = field(default_factory=list)
     semantics: object = None
 
+    @property
+    def lnhash_source(self) -> str: return "\n".join(f"{lnhash(i, ln)}{ln}" for i, ln in enumerate(self.source.splitlines(), 1))
+
 @dataclass
 class ChapterContext:
     "Complete reading bundle for one H2 chapter."
@@ -274,7 +278,7 @@ class ChapterContext:
             if c.semantics:
                 for name in ("defines", "belongs_to", "describes", "demonstrates", "tests", "depends_on", "inferred"):
                     if value := getattr(c.semantics, name): out.append(f"{name}={', '.join(value)}")
-            out.append(c.source)
+            out.append(c.lnhash_source)
             if c.output: out.append(f"[output] {c.output}")
         return "\n".join(out)
 
@@ -331,6 +335,7 @@ class CallerRef:
     lineno: int
     confidence: str = "resolved"  # 'exact', 'resolved', or 'ambiguous'
     role: str = "notebook"  # 'notebook', 'test', 'script', or 'handwritten_py'
+    lnhash: str = ""
 
 @dataclass
 class SymbolContext:
@@ -357,11 +362,16 @@ class SymbolContext:
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
 # %% #418217d6
+def _fmt_caller(r: CallerRef) -> str:
+    addr = r.lnhash or str(r.lineno)
+    loc = f"{r.path}#{r.cell_id}:{addr}" if r.cell_id else f"{r.path}:{addr}"
+    return f"- [{r.confidence}] {loc} ({r.chapter or r.role})"
+
 def _fmt_symbol_context(ctx: SymbolContext) -> str:
     lines = [f"# Symbol {ctx.symbol} in {ctx.path} :: {ctx.chapter}"]
     if ctx.other_definitions: lines.append(f"Note: also defined in {', '.join(ctx.other_definitions[:5])}")
     if ctx.explanations: lines += ["\n## Descriptions", *(f"[{c.cell_id}] {c.source}" for c in ctx.explanations)]
-    lines += ["\n## Definition", *(f"[{c.cell_id} hash={c.source_hash} state={c.state}]\n{c.source}" for c in ctx.definitions)]
+    lines += ["\n## Definition", *(f"[{c.cell_id} hash={c.source_hash} state={c.state}]\n{c.lnhash_source}" for c in ctx.definitions)]
     if ctx.methods: lines += ["\n## Methods", *(f"- {m}" for m in ctx.methods[:20])]
     if ctx.patches: lines += ["\n## Effective class API (`@patch` methods)", *(f"- {p}" for p in ctx.patches[:20])]
     if ctx.relations: lines += ["\n## Structural relations", *(f"- {r}" for r in ctx.relations[:15])]
@@ -370,17 +380,13 @@ def _fmt_symbol_context(ctx: SymbolContext) -> str:
     pure_examples = [c for c in ctx.examples if c.cell_id not in test_ids]
     if pure_examples:
         lines.append("\n## Examples")
-        for c in pure_examples: lines.append(f"[{c.cell_id} state={c.state}]\n{c.source}" + (f"\n[output] {c.output}" if c.output else ""))
+        for c in pure_examples: lines.append(f"[{c.cell_id} state={c.state}]\n{c.lnhash_source}" + (f"\n[output] {c.output}" if c.output else ""))
     if ctx.tests:
         lines.append("\n## Tests")
-        for c in ctx.tests: lines.append(f"[{c.cell_id} state={c.state}]\n{c.source}" + (f"\n[output] {c.output}" if c.output else ""))
+        for c in ctx.tests: lines.append(f"[{c.cell_id} state={c.state}]\n{c.lnhash_source}" + (f"\n[output] {c.output}" if c.output else ""))
     elif not pure_examples and ctx.distant_examples:
         lines.append("\n## Examples\nNone in this chapter (found elsewhere: " + ", ".join(f"{ch}#{cid}" for ch, cid in ctx.distant_examples) + ")")
-    if ctx.callers:
-        lines.append("\n## Static callers")
-        for r in ctx.callers[:20]:
-            loc = f"{r.path}#{r.cell_id}:{r.lineno}" if r.cell_id else f"{r.path}:{r.lineno}"
-            lines.append(f"- [{r.confidence}] {loc} ({r.chapter or r.role})")
+    if ctx.callers: lines += ["\n## Static callers", *(_fmt_caller(r) for r in ctx.callers[:20])]
     return "\n".join(lines)
 
 SymbolContext.__str__ = _fmt_symbol_context
@@ -426,7 +432,10 @@ def _find_callers(short_name: str, scope: Path, def_ids: set) -> list[CallerRef]
             if (str(nb_path.resolve()), cid) in def_ids: continue
             ch_title = _chapter_for_idx(chaps, idx).title
             for cname, lineno in _call_names_with_lines(cell):
-                if cname == short_name: refs.append(CallerRef(rel, ch_title, cid, lineno, "ambiguous", "notebook"))
+                if cname == short_name:
+                    lines = cell_source(cell).splitlines()
+                    lh = lnhash(lineno, lines[lineno - 1]) if 1 <= lineno <= len(lines) else ""
+                    refs.append(CallerRef(rel, ch_title, cid, lineno, "ambiguous", "notebook", lh))
     return refs
 
 def _graph_symbol_details(scope: Path, rel_nb: str, sym: str, short_name: str, def_cids: set[str]):
@@ -538,6 +547,7 @@ class SearchHit:
     cell_type: str
     lineno: int
     preview: str
+    lnhash: str = ""
 
 @dataclass
 class SearchHits:
@@ -549,7 +559,7 @@ class SearchHits:
 
     def __str__(self) -> str:
         if not self.hits: return f"No matches for {self.pattern!r}"
-        return "\n".join(f"{h.path}#{h.cell_id}:{h.lineno} [{h.chapter}] ({h.cell_type}) {h.preview}" for h in self.hits)
+        return "\n".join(f"{h.path}#{h.cell_id}:{h.lnhash or h.lineno} [{h.chapter}] ({h.cell_type}) {h.preview}" for h in self.hits)
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
@@ -562,6 +572,15 @@ def _semantic_matches(semantic, role, class_name, symbol, relation, rel_fields) 
         if symbol and symbol not in vals: return False
         if relation and not symbol and not vals: return False
     return True
+
+def _candidate_notebooks(p: Path, pattern: str) -> list[Path]:
+    all_nbs = notebook_paths(p)
+    if len(all_nbs) <= 1 or p.is_file(): return all_nbs
+    try:
+        from rgapi import nbrg
+        matched = {Path(m).resolve() for m in nbrg(pattern, root=p, smart_case=True, paths=True)}
+        return [nb_p for nb_p in all_nbs if nb_p.resolve() in matched]
+    except Exception: return all_nbs
 
 # %% #02ced89c
 def search_nb(  # chkstyle: ignore - One bounded traversal implements the search contract.
@@ -585,7 +604,7 @@ def search_nb(  # chkstyle: ignore - One bounded traversal implements the search
     root = project_root(p)
     need_sem = bool(role or class_name or symbol or relation)
     rel_fields = (relation,) if relation else ("defines", "describes", "demonstrates", "tests")
-    for nb_path in notebook_paths(p):
+    for nb_path in _candidate_notebooks(p, pattern):
         nb, rel = read_nb(nb_path), _rel_label(nb_path, root)
         sem_rows = cell_semantics(nb) if need_sem else None
         for ch in chapters(nb):
@@ -597,6 +616,6 @@ def search_nb(  # chkstyle: ignore - One bounded traversal implements the search
                 cid = str(cell.get("id", ""))
                 for lineno, line in enumerate(cell_source(cell).splitlines(), 1):
                     if rx.search(line):
-                        hits.append(SearchHit(rel, ch.title, cid, ct, lineno, line.strip()[:140]))
+                        hits.append(SearchHit(rel, ch.title, cid, ct, lineno, line.strip()[:140], lnhash(lineno, line)))
                         if len(hits) >= limit: return SearchHits(pattern, hits)
     return SearchHits(pattern, hits)

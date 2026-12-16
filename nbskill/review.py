@@ -6,19 +6,20 @@
 __all__ = ['Diagnostic', 'ReviewReport', 'review_nb']
 
 # %% #d4f0a39e
-import ast, builtins, re
-from collections import defaultdict
+import ast, builtins, fnmatch, re, subprocess, tomllib
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastcore.nbio import fm_default_eval, nb_frontmatter, read_nb
+from fastcore.tools import lnhash
 
 from .context import cell_semantics
 from .core import (cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
     notebook_default_exp, notebook_export_targets, notebook_paths, parse_cell_ast, project_root)
 from .graph import ProjectGraph, nb_graph
-from .state import cell_dependencies
+from .state import cell_dependencies, diff_nb
 
 # %% #6904c6a0
 @dataclass(frozen=True)  # chkstyle: ignore - The diagnostic schema and report display form one reading unit.
@@ -34,10 +35,12 @@ class Diagnostic:
     lineno: int = 0
     hint: str = ""
     source: str = "nbskill"
+    lnhash: str = ""
 
     def __str__(self) -> str:
         loc = f"{self.path}#{self.cell_id}" if self.cell_id else self.path
-        if self.lineno: loc += f":{self.lineno}"
+        if self.lnhash: loc += f":{self.lnhash}"
+        elif self.lineno: loc += f":{self.lineno}"
         ch = f" [{self.chapter}]" if self.chapter else ""
         h = f" (hint: {self.hint})" if self.hint else ""
         return f"- [{self.severity}:{self.category}/{self.code}] {loc}{ch}: {self.message}{h}"
@@ -48,6 +51,8 @@ class ReviewReport:
     path: str
     diagnostics: list[Diagnostic] = field(default_factory=list)
     metrics: dict = field(default_factory=dict)
+    suppressed: list[Diagnostic] = field(default_factory=list)
+    since: str | None = None
 
     @property
     def ok(self) -> bool: return not any(d.severity == "error" for d in self.diagnostics)
@@ -60,13 +65,39 @@ class ReviewReport:
             if d.category in out: out[d.category] += 1
         return out
 
+    def summary(self) -> str:
+        "Return a compact triage summary grouped by severity, category, rule, and file."
+        c = self.counts
+        scope = f" (since {self.since})" if self.since else ""
+        lines = [f"Review {self.path}{scope}: {c['total']} finding(s) (errors={c['error']}, warnings={c['warning']}, structure={c['structure']}, state={c['state']}, narrative={c['narrative']}, architecture={c['architecture']}, style={c['style']})"]
+        if self.diagnostics:
+            by_rule = Counter(d.code for d in self.diagnostics).most_common(12)
+            by_file = Counter(d.path for d in self.diagnostics).most_common(10)
+            lines.append("Rules: " + ", ".join(f"{k}={v}" for k, v in by_rule))
+            lines.append("Files: " + ", ".join(f"{k}={v}" for k, v in by_file))
+        else: lines.append("Clean.")
+        if self.suppressed:
+            leg = Counter(d.code for d in self.suppressed).most_common(8)
+            lines.append(f"Legacy (unchanged since {self.since}): {len(self.suppressed)} finding(s) — " + ", ".join(f"{k}={v}" for k, v in leg))
+        return "\n".join(lines)
+
     def __str__(self) -> str:
         c = self.counts
-        header = f"Review {self.path}: {c['total']} finding(s) (errors={c['error']}, structure={c['structure']}, state={c['state']}, narrative={c['narrative']}, architecture={c['architecture']}, style={c['style']})"
+        scope = f" (since {self.since})" if self.since else ""
+        header = f"Review {self.path}{scope}: {c['total']} finding(s) (errors={c['error']}, structure={c['structure']}, state={c['state']}, narrative={c['narrative']}, architecture={c['architecture']}, style={c['style']})"
+        if self.suppressed: header += f" [{len(self.suppressed)} legacy suppressed]"
         if not self.diagnostics: return header + "\nClean."
         return "\n".join([header, *(str(d) for d in self.diagnostics)])
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+
+# %% #4cccb18d
+def _cell_lnhash(cell, lineno: int = 0) -> str:
+    if cell is None: return ""
+    lines = cell_source(cell).splitlines()
+    if not lines: return ""
+    idx = lineno if 1 <= lineno <= len(lines) else 1
+    return lnhash(idx, lines[idx - 1])
 
 # %% #94c0f217
 def _rel(nb_path: Path, root: Path) -> str:
@@ -76,7 +107,7 @@ def _rel(nb_path: Path, root: Path) -> str:
 def _diag(code: str, category: str, path: str, msg: str, *, cell=None, chapter: str = "",
     lineno: int = 0, hint: str = "", severity: str = "warning", source: str = "nbskill") -> Diagnostic:
     cid = str(cell.get("id", "")) if cell is not None else ""
-    return Diagnostic(code, category, severity, path, msg, cid, chapter, lineno, hint, source)
+    return Diagnostic(code, category, severity, path, msg, cid, chapter, lineno, hint, source, _cell_lnhash(cell, lineno))
 
 def _chapter_map(nb) -> dict[int, str]:
     mapping = {}
@@ -425,8 +456,48 @@ def _symbol_architecture_problems(g, all_refs, exercised):
                 f"Class `{cls_name}` is `@patch`-extended across {len(nbs)} notebooks ({', '.join(sorted(Path(n).name for n in nbs))})", hint="Document the full class API or consolidate closely related patches"))
     return problems
 
+# %% #dba569d3
+def _skip_path(rel: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatch(rel, pat) or rel == pat or rel.startswith(pat.rstrip("/") + "/") for pat in patterns)
+
+def _load_nbskill_config(root: Path) -> dict:
+    cfg_path = root / "pyproject.toml"
+    if not cfg_path.is_file(): return {}
+    try: return tomllib.loads(cfg_path.read_text(encoding="utf-8")).get("tool", {}).get("nbskill", {}) or {}
+    except Exception: return {}
+
+# %% #1cde74c9
+def _mod_matches(node_id: str, mod, pat: str) -> bool:
+    stem, mods = Path(node_id).stem, (mod.export_modules if mod else [])
+    return pat == node_id or pat == stem or fnmatch.fnmatch(node_id, pat) or any(m == pat or m.endswith("." + pat) for m in mods)
+
+def _boundary_problems(g: ProjectGraph, cfg: dict) -> list[Diagnostic]:
+    layers, forb = list(cfg.get("layers", [])), cfg.get("forbidden_imports", [])
+    pairs = [(a, b) for a, bs in forb.items() for b in bs] if isinstance(forb, dict) else [tuple(x) for x in forb if len(x) == 2]
+    if not layers and not pairs: return []
+    problems, seen = [], set()
+    for e in g.edges:
+        if e.kind != "imports": continue
+        ms, md = g.modules.get(e.src), g.modules.get(e.dst)
+        if not ms or not md: continue
+        if layers:
+            ls = next((i for i, p in enumerate(layers) if _mod_matches(e.src, ms, p)), None)
+            ld = next((i for i, p in enumerate(layers) if _mod_matches(e.dst, md, p)), None)
+            if ls is not None and ld is not None and ls < ld and ("layer", e.src, e.dst) not in seen:
+                seen.add(("layer", e.src, e.dst))
+                problems.append(Diagnostic("forbidden-layer-import", "architecture", "error", e.src,
+                    f"Lower layer `{layers[ls]}` ({e.src}) imports higher layer `{layers[ld]}` ({e.dst})", e.cell_id, e.chapter, e.lineno,
+                    "Move shared code to a lower layer or invert the dependency"))
+        for a, b in pairs:
+            if _mod_matches(e.src, ms, a) and _mod_matches(e.dst, md, b) and ("forb", e.src, e.dst) not in seen:
+                seen.add(("forb", e.src, e.dst))
+                problems.append(Diagnostic("forbidden-import", "architecture", "error", e.src,
+                    f"Forbidden import from `{a}` ({e.src}) to `{b}` ({e.dst})", e.cell_id, e.chapter, e.lineno,
+                    "Remove the disallowed cross-boundary import"))
+    return problems
+
 # %% #37aad987
-def _architecture_problems(g: ProjectGraph, root: Path, *, check_orphans: bool = True) -> list[Diagnostic]:
+def _architecture_problems(g: ProjectGraph, root: Path, *, check_orphans: bool = True, cfg: dict | None = None) -> list[Diagnostic]:
     problems = []
     for cyc in g.cycles:
         problems.append(_diag("import-cycle", "architecture", cyc[0], f"Circular module import detected: {' -> '.join(cyc + [cyc[0]])}", severity="error", hint="Extract shared primitives into a lower-layer notebook"))
@@ -447,6 +518,7 @@ def _architecture_problems(g: ProjectGraph, root: Path, *, check_orphans: bool =
     for src, _, reason in g.surprising:
         if reason.startswith("layer inversion"):
             problems.append(_diag("layer-inversion", "architecture", src, reason, hint="Keep lower-numbered notebooks free of dependencies on higher-numbered ones"))
+    if cfg: problems.extend(_boundary_problems(g, cfg))
     all_refs, test_refs, cls_members = _collect_project_refs(g)
     exercised = _exercised_symbols(g, test_refs)
     problems.extend(_symbol_architecture_problems(g, all_refs, exercised))
@@ -461,21 +533,45 @@ def _split_hint(text: str) -> tuple[str, str]:
         return msg.strip(), hint[:-1].strip()
     return text.strip(), ""
 
-def _run_chkstyle(nb_path: Path, rel: str, ch_map: dict[int, str], id_to_idx: dict[str, int]) -> list[Diagnostic]:
+def _run_chkstyle(nb_path: Path, nb, rel: str, ch_map: dict[int, str], id_to_idx: dict[str, int]) -> list[Diagnostic]:
     try: from chkstyle import core as chk_core
     except ModuleNotFoundError: return []
     found = []
     for item in chk_core.check_notebook(str(nb_path)):
         if isinstance(item, tuple):
             cell_path, lineno, rule, raw_msg, *_ = item
-            m = _CELL_ID_TAG_RE.search(cell_path)
-            cid = m.group(1) if m else ""
+            cid = (m.group(1) if (m := _CELL_ID_TAG_RE.search(cell_path)) else "")
         else: lineno, rule, raw_msg, cid = item.lineno, item.rule, item.msg, str(item.cell_id or "")
         msg, hint = _split_hint(raw_msg)
-        ch = ch_map.get(id_to_idx.get(cid, -1), "")
-        found.append(Diagnostic(rule, "style", "warning", rel, msg, cid, ch, int(lineno or 0), hint, "chkstyle"))
+        cidx, ln = id_to_idx.get(cid, -1), int(lineno or 0)
+        found.append(Diagnostic(rule, "style", "warning", rel, msg, cid, ch_map.get(cidx, ""), ln, hint, "chkstyle",
+            _cell_lnhash(nb.cells[cidx], ln) if cidx >= 0 else ""))
     return found
 
+# %% #b2e60a98
+def _git_changed_paths(root: Path, since: str) -> set[str]:
+    changed = set()
+    for cmd in (["git", "diff", "--name-only", since], ["git", "status", "--porcelain"]):
+        proc = subprocess.run(cmd, cwd=root, text=True, capture_output=True)
+        if proc.returncode != 0: continue
+        for ln in proc.stdout.splitlines():
+            if item := (ln[3:].strip().split(" -> ")[-1] if cmd[1] == "status" else ln.strip()): changed.add(item)
+    return changed
+
+def _changed_targets_since(root: Path, since: str) -> tuple:
+    changed, cells_by_file = _git_changed_paths(root, since), {}
+    for rel in (r for r in changed if r.endswith(".ipynb") and (root / r).is_file()):
+        try: cells_by_file[rel] = {c.cell_id for c in diff_nb(root / rel, ref_a=since).changes if c.kind in ("added", "modified") and c.cell_id} or None
+        except Exception: cells_by_file[rel] = None
+    return changed, cells_by_file
+
+# %% #cf4633ee
+def _split_since(diags: list[Diagnostic], changed: set[str], cells_by_file: dict) -> tuple:
+    active, suppressed = [], []
+    for d in diags:
+        cids = cells_by_file.get(d.path) if d.path in changed else set()
+        (active if d.path in changed and (cids is None or not d.cell_id or d.cell_id in cids) else suppressed).append(d)
+    return active, suppressed
 
 # %% #d8ecc1c5
 def review_nb(  # chkstyle: ignore - Aggregate the independent checks before the complete review example.
@@ -483,28 +579,43 @@ def review_nb(  # chkstyle: ignore - Aggregate the independent checks before the
     *,
     include_style: bool = True,  # Include `chkstyle` code and baseline narrative findings
     include_arch: bool = True,  # Include project-wide architecture and concept checks
-    strict: bool = False,  # Raise `RuntimeError` when any finding exists
+    strict: bool = False,  # Raise `RuntimeError` when any active finding exists
+    since: str | None = None,  # Limit active findings to files/cells changed since this git ref
 ) -> ReviewReport:
     "Run structural, state, narrative, architecture, and optional `chkstyle` diagnostics on notebooks under `path`."
     p = Path(path).expanduser()
     root = project_root(p)
+    cfg = _load_nbskill_config(root)
+    ignore_codes, skip_pats = set(cfg.get("ignore", [])), list(cfg.get("skip_paths", []))
     diags, metrics = [], {}
-    graph = nb_graph(p) if include_arch else None
+    graph = nb_graph(root if p.is_file() else p) if include_arch else None
     known_exports = {m: set(syms) for m, syms in graph.mod_exports.items()} if graph else None
     multi_owner = {m for m, nbs in graph.mod_to_nodes.items() if len(nbs) > 1} if graph else None
+    reviewed_rels = set()
     for nb_path in notebook_paths(p):
-        nb = read_nb(nb_path)
         rel = _rel(nb_path, root)
+        if skip_pats and _skip_path(rel, skip_pats): continue
+        reviewed_rels.add(rel)
+        nb = read_nb(nb_path)
         ch_map = _chapter_map(nb)
         id_to_idx = {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
         diags.extend(_structure_problems(nb_path, nb, rel, ch_map, multi_owner_mods=multi_owner))
         diags.extend(_state_problems(nb, rel, ch_map, known_exports=known_exports))
         diags.extend(_narrative_problems(nb, rel, ch_map))
-        if include_style: diags.extend(_run_chkstyle(nb_path, rel, ch_map, id_to_idx))
+        if include_style: diags.extend(_run_chkstyle(nb_path, nb, rel, ch_map, id_to_idx))
         code_n = sum(c.get("cell_type") == "code" for c in nb.cells)
         hide_n = sum(c.get("cell_type") == "code" and is_hidden(c) for c in nb.cells)
         metrics[rel] = dict(cells=len(nb.cells), code=code_n, hidden=hide_n, hidden_pct=round(100 * hide_n / code_n) if code_n else 0)
-    if graph is not None and p.is_dir(): diags.extend(_architecture_problems(graph, root))
-    report = ReviewReport(str(p), diags, metrics)
+    if graph is not None:
+        arch_diags = _architecture_problems(graph, root, check_orphans=p.is_dir(), cfg=cfg)
+        if p.is_file(): arch_diags = [d for d in arch_diags if d.path in reviewed_rels]
+        diags.extend(arch_diags)
+    chk_mixed = {(d.path, d.cell_id) for d in diags if d.source == "chkstyle" and d.code == "mixed-imports"}
+    diags = [d for d in diags if d.code not in ignore_codes and not (d.source == "nbskill" and d.code == "mixed-import-cell" and (d.path, d.cell_id) in chk_mixed)]
+    suppressed = []
+    if since:
+        changed, cells_by_file = _changed_targets_since(root, since)
+        diags, suppressed = _split_since(diags, changed, cells_by_file)
+    report = ReviewReport(str(p), diags, metrics, suppressed, since)
     if strict and diags: raise RuntimeError(str(report))
     return report

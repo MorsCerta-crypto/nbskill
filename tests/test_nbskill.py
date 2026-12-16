@@ -48,10 +48,12 @@ def test_review_catches_structural_state_narrative_and_style_errors(tmp_path):
     ]), nb_path)
     rep = nbs.review_nb(nb_path, include_style=True)
     codes = {d.code for d in rep.diagnostics}
-    assert {"missing-title-header", "heading-level-jump", "mixed-import-cell", "cell-order",
+    assert {"missing-title-header", "heading-level-jump", "mixed-imports", "cell-order",
         "eval-false-dependency", "excessive-hidden-code", "hidden-implementation-run",
         "example-trailing-print", "example-try-except", "semicolon"} <= codes
-    assert any(d.source == "chkstyle" and d.code == "semicolon" for d in rep.diagnostics)
+    assert "mixed-import-cell" not in codes
+    assert any(d.source == "chkstyle" and d.code == "semicolon" and d.lnhash for d in rep.diagnostics)
+    assert "mixed-import-cell" in {d.code for d in nbs.review_nb(nb_path, include_style=False).diagnostics}
 
 
 def test_exact_id_precedes_prefix(tmp_path):
@@ -125,7 +127,9 @@ def test_graph_architecture_impact_and_hybrid_checks(tmp_path):
     assert "flowchart LR" in g.to_mermaid() and '"package": "acme"' in g.to_json()
 
     imp = nbs.impact("base_rate", scope=tmp_path)
-    assert "tests/test_app.py" in imp.test_files and any(c.startswith("ship-test ") for c in imp.suggested_commands)
+    assert "tests/test_app.py" in imp.test_files
+    assert any(c.startswith("ship-test ") for c in imp.suggested_commands)
+    assert any(c.startswith("pytest -q ") for c in imp.suggested_commands)
     assert nbs.trace_path("01_app", "00_core", scope=tmp_path).found
 
     ctx = nbs.symbol_context("Item", scope=tmp_path)
@@ -367,3 +371,88 @@ def test_cell_semantics_and_tool_integration(tmp_path):
     blank_p = tmp_path / "blank.ipynb"
     write_nb(blank_nb, blank_p)
     assert "chapter-missing-explanation" in {d.code for d in nbs.review_nb(blank_p, include_style=False, include_arch=False).diagnostics}
+
+
+def test_phase1_lnhash_multi_repo_methods_and_handwritten_patches(tmp_path):
+    from fastcore.tools import lnhash
+    repo_a, repo_b = tmp_path / "lib_a", tmp_path / "app_b"
+    for r, pkg in ((repo_a, "lib_a"), (repo_b, "app_b")):
+        (r / "ship").mkdir(parents=True)
+        (r / pkg).mkdir(parents=True)
+        (r / "pyproject.toml").write_text(f'[project]\nname = "{pkg}"\n')
+    write_nb(new_nb([
+        mk_cell("#| default_exp core"), mk_cell("# Core", "markdown"), mk_cell("> Base.", "markdown"),
+        mk_cell("## Box", "markdown"), mk_cell("`Box` holds a value.", "markdown"),
+        mk_cell("#| export\nclass Box:\n    def size(self): return 1"),
+        mk_cell("assert Box().size() == 1\nBox().size()"),
+    ]), repo_a / "ship/00_core.ipynb")
+    (repo_b / "app_b/ext.py").write_text("from lib_a.core import Box\n\n@patch\ndef double_size(self: Box): return self.size() * 2\n")
+
+    g = nb_graph([repo_a, repo_b])
+    assert any(s.qualname == "Box.size" and s.kind == "method" for s in g.symbols.values())
+    assert any(s.qualname == "Box.double_size" and s.kind == "patch" for s in g.symbols.values())
+    assert any(e.kind == "patches" and e.src.endswith("::Box.double_size") for e in g.edges)
+    imp = nbs.impact("Box", scope=[repo_a, repo_b])
+    assert any(p.endswith("app_b/ext.py") for p in imp.handwritten_py)
+
+    ch = nbs.chapter_context(repo_a / "ship/00_core.ipynb", "Box")
+    expected_lh = lnhash(1, "#| export")
+    assert expected_lh in str(ch)
+    ctx = nbs.symbol_context("Box", scope=repo_a)
+    assert expected_lh in str(ctx)
+    hits = nbs.search_nb("def size", repo_a / "ship")
+    assert hits.hits and hits.hits[0].lnhash == lnhash(3, "    def size(self): return 1")
+    assert hits.hits[0].lnhash in str(hits)
+
+
+def test_phase1_review_single_nb_arch_config_summary_and_since(tmp_path):
+    import subprocess
+    (tmp_path / "ship").mkdir()
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "pkg"\n\n[tool.nbskill]\nignore = ["untested-public-symbol"]\nskip_paths = ["ship/99_skip.ipynb"]\nlayers = ["core", "app"]\n')
+    nb_core = tmp_path / "ship/00_core.ipynb"
+    nb_app = tmp_path / "ship/01_app.ipynb"
+    nb_skip = tmp_path / "ship/99_skip.ipynb"
+    write_nb(new_nb([
+        mk_cell("#| default_exp core"), mk_cell("# Core", "markdown"), mk_cell("> Core.", "markdown"),
+        mk_cell("## Base", "markdown"), mk_cell("Imports app illegally.", "markdown"),
+        mk_cell("#| export\nfrom pkg.app import helper\ndef base(): return helper()"),
+        mk_cell("assert base() == 1\nbase()"),
+    ]), nb_core)
+    write_nb(new_nb([
+        mk_cell("#| default_exp app"), mk_cell("# App", "markdown"), mk_cell("> App.", "markdown"),
+        mk_cell("## Helper", "markdown"), mk_cell("Returns one.", "markdown"),
+        mk_cell("#| export\ndef helper(): return 1"),
+        mk_cell("assert helper() == 1\nhelper()"),
+    ]), nb_app)
+    write_nb(new_nb([mk_cell("def broken(:\n    pass")]), nb_skip)
+
+    rep_single = nbs.review_nb(nb_core, include_style=False, include_arch=True)
+    assert "forbidden-layer-import" in {d.code for d in rep_single.diagnostics}
+    assert "untested-public-symbol" not in {d.code for d in rep_single.diagnostics}
+    assert "Rules:" in rep_single.summary()
+    rep_dir = nbs.review_nb(tmp_path / "ship", include_style=False, include_arch=True)
+    assert all("99_skip.ipynb" not in d.path for d in rep_dir.diagnostics)
+
+    for cmd in (["git", "init", "-b", "main"], ["git", "config", "user.email", "t@e.com"],
+        ["git", "config", "user.name", "T"], ["git", "add", "."], ["git", "commit", "-m", "init"]):
+        subprocess.run(cmd, cwd=tmp_path, check=True, capture_output=True)
+    rep_clean = nbs.review_nb(tmp_path / "ship", include_style=False, since="HEAD")
+    assert rep_clean.diagnostics == [] and rep_clean.suppressed
+    assert "Legacy (unchanged since HEAD):" in rep_clean.summary()
+
+
+def test_phase1_exec_subprocess_and_trace_on_error(tmp_path):
+    import sys
+    from nbskill.execution import _exec_nb_subprocess
+    nb_path = tmp_path / "sub.ipynb"
+    write_nb(new_nb([mk_cell("x = 21\nx * 2")]), nb_path)
+    res = _exec_nb_subprocess(nb_path, Path(sys.executable), chapter=None, through=None,
+        save_outputs=True, timeout=None, max_output_chars=800, trace_on_error=False)
+    assert res.ok and res.saved and res.outputs and "42" in res.outputs[0].text
+    assert nbs.notebook_state(nb_path).counts["clean"] == 1
+
+    fail_nb = tmp_path / "fail_trace.ipynb"
+    write_nb(new_nb([mk_cell("def boom(v):\n    y = v + 1\n    return y / 0"), mk_cell("boom(4)")]), fail_nb)
+    fail_res = nbs.exec_nb(fail_nb, save_outputs=False, trace_on_error=True)
+    assert not fail_res.ok and fail_res.failure.ename == "ZeroDivisionError"

@@ -7,14 +7,14 @@ __all__ = ['ModuleNode', 'SymbolNode', 'GraphEdge', 'Community', 'ProjectGraph',
            'ImpactReport', 'impact', 'PathTrace', 'trace_path']
 
 # %% #b65b9262
-import ast, difflib, json, re
+import ast, difflib, json, os, re
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastcore.nbio import read_nb
 
-from .core import (cell_defs, cell_export_kind, cell_export_module, cell_imports,
+from .core import (_delegates_target, _patch_receiver, cell_defs, cell_export_kind, cell_export_module, cell_imports,
     cell_source, chapters, handwritten_py_paths, is_exported, notebook_default_exp, notebook_export_targets, notebook_paths,
     package_name, parse_cell_ast, project_root)
 
@@ -211,10 +211,14 @@ def _py_defs_and_imports(tree: ast.Module):
     defs, imps = [], []
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            kind = "async_function" if isinstance(node, ast.AsyncFunctionDef) else "function"
-            defs.append((node.name, kind, node.lineno, "", not node.name.startswith("_"), (), ""))
+            recv = _patch_receiver(node)
+            kind = "patch" if recv else ("async_function" if isinstance(node, ast.AsyncFunctionDef) else "function")
+            defs.append((node.name, kind, node.lineno, recv, not node.name.startswith("_"), (), _delegates_target(node)))
         elif isinstance(node, ast.ClassDef):
-            defs.append((node.name, "class", node.lineno, "", not node.name.startswith("_"), tuple(ast.unparse(b) for b in node.bases), ""))
+            defs.append((node.name, "class", node.lineno, "", not node.name.startswith("_"), tuple(ast.unparse(b) for b in node.bases), _delegates_target(node)))
+            for m in node.body:
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    defs.append((m.name, "method", m.lineno, node.name, not m.name.startswith("_"), (), _delegates_target(m)))
         elif isinstance(node, ast.Import):
             for a in node.names: imps.append((a.name, a.name, a.asname or a.name.split(".", 1)[0], node.lineno, False))
         elif isinstance(node, ast.ImportFrom):
@@ -375,27 +379,46 @@ def _cache_signature(root: Path, nb_files: list[Path], py_files: list[Path], inc
         except OSError: pass
     return (root.resolve().as_posix(), include_py, tuple(stats))
 
-def _resolve_scope(path: str | Path) -> tuple:
+def _resolve_one_scope(path: str | Path) -> tuple:
     p = Path(path).expanduser().resolve()
     root = project_root(p)
     nbs = notebook_paths(p)
-    if p.is_dir() and p.parent == root and p.name in _SOURCE_DIRS: py_root = root
-    else: py_root = p if p.is_dir() else root
-    return root, nbs, handwritten_py_paths(py_root)
+    py_root = root if (p.is_dir() and p.parent == root and p.name in _SOURCE_DIRS) else (p if p.is_dir() else root)
+    return root, package_name(root), nbs, handwritten_py_paths(py_root)
 
+def _resolve_scope(path: str | Path | list | tuple) -> tuple:
+    if isinstance(path, (list, tuple)):
+        scopes = [_resolve_one_scope(p) for p in path]
+        common = Path(os.path.commonpath([str(r) for r, *_ in scopes])) if scopes else Path(".").resolve()
+        return common, None, scopes
+    root, pkg, nbs, pys = _resolve_one_scope(path)
+    return root, pkg, [(root, pkg, nbs, pys)]
+
+# %% #b106292d
 def _add_symbol(g: ProjectGraph, s: SymbolNode):
     if s.uid in g.symbols: s.uid = f"{s.uid}@{s.cell_id or s.lineno}"
     g.symbols[s.uid] = s
     if s.module: g.mod_exports.setdefault(s.module, {}).setdefault(s.name, []).append(s.uid)
 
-# %% #b106292d
 def _symbol_visibility(definition, export_kind):
     if not export_kind: return "lesson"
     if export_kind == "exporti": return "exporti"
     return "public" if definition.is_public else "private"
 
+def _index_class_methods(g: ProjectGraph, rel: str, cell, exp_kind: str, ch: str, cid: str):
+    tree, _ = parse_cell_ast(cell)
+    if tree is None: return
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef): continue
+        for m in node.body:
+            if not isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)): continue
+            qname = f"{node.name}.{m.name}"
+            vis = "lesson" if not exp_kind else ("exporti" if exp_kind == "exporti" else ("public" if not m.name.startswith("_") else "private"))
+            _add_symbol(g, SymbolNode(f"{rel}::{qname}", m.name, qname, "method", rel, "", vis, ch, cid, m.lineno, node.name, (), _delegates_target(m)))
+
 # %% #e7330cfd
-def _index_notebook_cells(g: ProjectGraph, rel: str, nb, ch_by_idx: dict, default_exp):
+def _index_notebook_cells(g: ProjectGraph, rel: str, nb, ch_by_idx: dict, default_exp, pkg: str | None = None):
+    pkg = g.package if pkg is None else pkg
     for idx, cell in enumerate(nb.cells):
         cid, ch = str(cell.get("id", f"cell-{idx}")), ch_by_idx.get(idx, "")
         if cell.get("cell_type") == "markdown":
@@ -403,52 +426,54 @@ def _index_notebook_cells(g: ProjectGraph, rel: str, nb, ch_by_idx: dict, defaul
             continue
         if cell.get("cell_type") != "code": continue
         exp_kind = cell_export_kind(cell)
-        exp_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or "")
+        exp_mod = _qual_mod(pkg, cell_export_module(cell, default_exp) or "")
         for d in cell_defs(cell):
             qname = f"{d.receiver}.{d.name}" if d.receiver else d.name
             vis = _symbol_visibility(d, exp_kind)
             _add_symbol(g, SymbolNode(f"{rel}::{qname}", d.name, qname, d.kind, rel, exp_mod if exp_kind else "",
                 vis, ch, cid, d.lineno, d.receiver, d.bases, d.delegates_to))
+        _index_class_methods(g, rel, cell, exp_kind, ch, cid)
 
-def _index_notebooks(g: ProjectGraph, root: Path, nb_files: list[Path]) -> dict:
-    raw_cells = {}
+def _index_notebooks(g: ProjectGraph, root: Path, nb_files: list[Path], pkg: str | None = None) -> dict:
+    raw_cells, pkg = {}, (g.package if pkg is None else pkg)
     for np in nb_files:
         nb, rel = read_nb(np), _rel_str(np, root)
         title, sub = _nb_title_sub(nb)
         chaps = chapters(nb)
         ch_by_idx = {i: ch.title for ch in chaps for i in range(ch.start, ch.end)}
-        targets = notebook_export_targets(np, nb)
-        default_exp = notebook_default_exp(nb)
-        exp_mods = sorted({_qual_mod(g.package, m) for m in targets})
+        targets, default_exp = notebook_export_targets(np, nb), notebook_default_exp(nb)
+        exp_mods = sorted({_qual_mod(pkg, m) for m in targets})
         g.modules[rel] = ModuleNode(rel, str(np.resolve()), "library" if exp_mods else "unexported_nb", title, sub, exp_mods,
             [ch.title for ch in chaps if ch.title != "Notebook head" or ch.defs], len(nb.cells))
         for fm in exp_mods: g.mod_to_nodes.setdefault(fm, []).append(rel)
-        raw_cells[rel] = (nb, ch_by_idx, default_exp)
-        _index_notebook_cells(g, rel, nb, ch_by_idx, default_exp)
+        raw_cells[rel] = (nb, ch_by_idx, default_exp, pkg)
+        _index_notebook_cells(g, rel, nb, ch_by_idx, default_exp, pkg)
     return raw_cells
 
-def _index_py_files(g: ProjectGraph, root: Path, py_files: list[Path]) -> dict:
-    raw_pys = {}
+# %% #e02a2884
+def _index_py_files(g: ProjectGraph, root: Path, py_files: list[Path], pkg: str | None = None, sub_root: Path | None = None) -> dict:
+    raw_pys, pkg, base_root = {}, (g.package if pkg is None else pkg), (sub_root or root)
     for pp in py_files:
         rel = _rel_str(pp, root)
         if rel in g.modules: continue
         try: tree = ast.parse(pp.read_text(encoding="utf-8", errors="replace"))
         except SyntaxError: continue
-        role, mod = _py_role_and_mod(rel, g.package)
+        role, mod = _py_role_and_mod(_rel_str(pp, base_root), pkg)
         g.modules[rel] = ModuleNode(rel, str(pp.resolve()), role, pp.stem, "", [mod] if mod else [], [], 0)
         if mod: g.mod_to_nodes.setdefault(mod, []).append(rel)
         defs, imps = _py_defs_and_imports(tree)
         raw_pys[rel] = (tree, mod, role, imps)
         for nm, kind, ln, recv, _, bases, dlg in defs:
-            _add_symbol(g, SymbolNode(f"{rel}::{nm}", nm, nm, kind, rel, mod, "py", "", "", ln, recv, bases, dlg))
+            qname = f"{recv}.{nm}" if recv else nm
+            _add_symbol(g, SymbolNode(f"{rel}::{qname}", nm, qname, kind, rel, "" if kind == "method" else mod, "py", "", "", ln, recv, bases, dlg))
     return raw_pys
 
 # %% #de323f9f
-def _notebook_reexports(g: ProjectGraph, nb, default_exp):
-    local_imp = {}
+def _notebook_reexports(g: ProjectGraph, nb, default_exp, pkg: str | None = None):
+    local_imp, pkg = {}, (g.package if pkg is None else pkg)
     for cell in nb.cells:
         if cell.get("cell_type") != "code" or not is_exported(cell): continue
-        exp_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or "")
+        exp_mod = _qual_mod(pkg, cell_export_module(cell, default_exp) or "")
         tree, _ = parse_cell_ast(cell)
         if tree is None: continue
         for imp in cell_imports(cell):
@@ -459,8 +484,7 @@ def _notebook_reexports(g: ProjectGraph, nb, default_exp):
                 for uid in local_imp[nm]: g.mod_exports.setdefault(exp_mod, {}).setdefault(nm, []).append(uid)
 
 def _propagate_reexports(g: ProjectGraph, raw_cells: dict):
-    for nb, _, default_exp in raw_cells.values(): _notebook_reexports(g, nb, default_exp)
-
+    for nb, _, default_exp, pkg in raw_cells.values(): _notebook_reexports(g, nb, default_exp, pkg)
 
 # %% #6cac7e02
 def _bind_imports(g: ProjectGraph, rel: str, imps: list, cur_mod: str, cid: str, ch: str, is_lib: bool,
@@ -509,21 +533,21 @@ def _emit_type_edges(cell_syms: list, bindings: dict, by_class: dict, by_name: d
 
 # %% #352b4dbc
 def _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, add_edge):
-    nb, ch_by_idx, default_exp = entry
+    nb, ch_by_idx, default_exp, pkg = entry
     bindings, mod_aliases = defaultdict(list), {}
     for s in g.symbols.values():
-        if s.node_id == rel: bindings[s.name].append(s.uid)
+        if s.node_id == rel and s.kind != "method": bindings[s.name].append(s.uid)
     for idx, cell in enumerate(nb.cells):
         if cell.get("cell_type") != "code": continue
         cid, ch = str(cell.get("id", f"cell-{idx}")), ch_by_idx.get(idx, "")
         tree, _ = parse_cell_ast(cell)
         if tree is None: continue
         exp = is_exported(cell)
-        cur_mod = _qual_mod(g.package, cell_export_module(cell, default_exp) or default_exp or "")
+        cur_mod = _qual_mod(pkg, cell_export_module(cell, default_exp) or default_exp or "")
         imps = [(i.module, i.name, i.alias, i.lineno, i.is_star) for i in cell_imports(cell)]
         _bind_imports(g, rel, imps, cur_mod, cid, ch, exp, bindings, mod_aliases, imp_adj, add_edge)
         cell_syms = [s for s in g.symbols.values() if s.node_id == rel and s.cell_id == cid]
-        _emit_calls(g, rel, tree, bindings, mod_aliases, {s.name: s.uid for s in cell_syms}, cid, ch, not exp, by_name, patch_names, add_edge)
+        _emit_calls(g, rel, tree, bindings, mod_aliases, {s.name: s.uid for s in cell_syms if s.kind != "method"}, cid, ch, not exp, by_name, patch_names, add_edge)
         _emit_type_edges(cell_syms, bindings, by_class, by_name, add_edge)
     for ref, cid, ch in g.doc_refs.get(rel, ()):
         for uid in by_name.get(ref.split(".")[-1], ()): add_edge(rel, uid, "docs_ref", "exact", rel, cid, ch, 0)
@@ -532,7 +556,7 @@ def _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, add_
 def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
     by_name, by_class, patch_names = defaultdict(list), defaultdict(list), set()
     for s in g.symbols.values():
-        by_name[s.name].append(s.uid)
+        if s.kind != "method" or not s.name.startswith("__"): by_name[s.name].append(s.uid)
         if s.kind == "class": by_class[s.name].append(s.uid)
         elif s.kind == "patch": patch_names.add(s.name)
     _propagate_reexports(g, raw_cells)
@@ -545,26 +569,32 @@ def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
     for rel, entry in raw_cells.items(): _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, _add_edge)
     for rel, (tree, mod, role, imps) in raw_pys.items():
         bindings, mod_aliases = defaultdict(list), {}
-        py_owners = {s.name: s.uid for s in g.symbols.values() if s.node_id == rel}
+        py_syms = [s for s in g.symbols.values() if s.node_id == rel]
+        py_owners = {s.name: s.uid for s in py_syms if s.kind != "method"}
         for nm, uid in py_owners.items(): bindings[nm].append(uid)
         _bind_imports(g, rel, imps, mod, "", "", role != "test", bindings, mod_aliases, imp_adj, _add_edge)
         _emit_calls(g, rel, tree, bindings, mod_aliases, py_owners, "", "", role == "test", by_name, patch_names, _add_edge)
+        _emit_type_edges(py_syms, bindings, by_class, by_name, _add_edge)
     return imp_adj
 
 # %% #b5d230d7
 def nb_graph(
-    path: str | Path = ".",  # Project root, source directory, or single notebook
+    path: str | Path | list | tuple = ".",  # Project root, source directory, notebook, or list of roots
     *,
     include_py: bool = True,  # Include handwritten `.py` files and `tests/`
     use_cache: bool = True,  # Reuse cached graph when file mtimes and sizes match
 ) -> ProjectGraph:
     "Build a deterministic hybrid structural graph of notebooks and handwritten Python files."
-    root, nb_files, py_files = _resolve_scope(path)
-    if not include_py: py_files = []
-    sig = _cache_signature(root, nb_files, py_files, include_py)
+    root, pkg, scopes = _resolve_scope(path)
+    nb_all = [f for _, _, nbs, _ in scopes for f in nbs]
+    py_all = [f for _, _, _, pys in scopes for f in pys] if include_py else []
+    sig = _cache_signature(root, nb_all, py_all, include_py)
     if use_cache and sig in _GRAPH_CACHE: return _GRAPH_CACHE[sig]
-    g = ProjectGraph(str(root), package_name(root))
-    raw_cells, raw_pys = _index_notebooks(g, root, nb_files), _index_py_files(g, root, py_files)
+    g = ProjectGraph(str(root), pkg)
+    raw_cells, raw_pys = {}, {}
+    for sub_root, sub_pkg, nbs, pys in scopes:
+        raw_cells.update(_index_notebooks(g, root, nbs, sub_pkg))
+        if include_py: raw_pys.update(_index_py_files(g, root, pys, sub_pkg, sub_root))
     imp_adj = _resolve_edges(g, raw_cells, raw_pys)
     lib_nodes = [nid for nid, m in g.modules.items() if m.role != "test"]
     sccs = _tarjan_sccs(lib_nodes, imp_adj)
@@ -630,7 +660,7 @@ class ArchReport:
 
 # %% #41b17412
 def nb_arch(
-    path: str | Path = ".",  # Project root or notebooks directory
+    path: str | Path | list | tuple = ".",  # Project root, notebooks directory, or list of roots
     *,
     include_py: bool = True,  # Include handwritten `.py` files and `tests/`
     max_hubs: int = 8,  # Maximum hubs and entrypoints to display
@@ -742,7 +772,7 @@ def _resolve_target_ids(g: ProjectGraph, query: str) -> list[str]:
 
 def impact(
     target: str,  # Symbol (`tax`, `Money.gross`), notebook (`00_core.ipynb`), or `nb.ipynb#Chapter`
-    scope: str | Path = ".",  # Project root or directory
+    scope: str | Path | list | tuple = ".",  # Project root, directory, or list of roots
     *,
     depth: int = 3,  # Maximum transitive hops
     include_ambiguous: bool = False,  # Include name-only ambiguous matches
@@ -757,7 +787,7 @@ def impact(
     seed_nbs = {g.symbols[s].node_id if s in g.symbols else s for s in seeds if (g.symbols[s].node_id if s in g.symbols else s).endswith(".ipynb")}
     nbs = sorted(seed_nbs | {h.path for h in hits if h.path.endswith(".ipynb")})
     hand, tests = sorted({h.path for h in hits if h.role in ("handwritten_py", "script")}), sorted({h.path for h in hits if h.role == "test"})
-    cmds = ([f"ship-test --file-re '({'|'.join(re.escape(Path(n).name) for n in nbs)})'"] if nbs else []) + (["pytest -q " + " ".join(tests[:10])] if tests and not nbs else [])
+    cmds = ([f"ship-test --file-re '({'|'.join(re.escape(Path(n).name) for n in nbs)})'"] if nbs else []) + (["pytest -q " + " ".join(tests[:10])] if tests else [])
     return ImpactReport(target, sorted(seeds), hits, nbs, hand, tests, cmds)
 
 # %% #885592a6
@@ -784,7 +814,7 @@ class PathTrace:
 def trace_path(
     src: str,  # Starting notebook, module, or symbol
     dst: str,  # Target notebook, module, or symbol
-    scope: str | Path = ".",  # Project root or directory
+    scope: str | Path | list | tuple = ".",  # Project root, directory, or list of roots
     *,
     max_depth: int = 6,  # Maximum hops to search
 ) -> PathTrace:

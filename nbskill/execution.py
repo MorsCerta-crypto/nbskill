@@ -6,7 +6,7 @@
 __all__ = ['CellOutput', 'ExecFailure', 'ExecResult', 'exec_nb', 'BatchExecResult', 'exec_nbs']
 
 # %% #b2ff173c
-import re, sys
+import ast, json, os, re, subprocess, sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from execnb.shell import CaptureShell
@@ -16,6 +16,7 @@ from .state import notebook_state
 
 # %% #484c2c85
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # chkstyle: ignore - Execution output, failure, and result records form one schema.
+_SUBPROC_MARK = "__NBSKILL_EXEC_RESULT__"
 
 @dataclass
 class CellOutput:
@@ -35,6 +36,7 @@ class ExecFailure:
     ename: str
     evalue: str
     traceback: str = ""
+    trace: str = ""
 
 @dataclass
 class ExecResult:
@@ -50,12 +52,12 @@ class ExecResult:
     def __str__(self) -> str:
         head = (f"{self.path}: ok ({len(self.executed_ids)} executed, {len(self.skipped_ids)} skipped, saved={self.saved})"
             if self.ok else f"{self.path}: FAILED at cell {self.failure.cell_id} [{self.failure.chapter}] — {self.failure.ename}: {self.failure.evalue}")
-        if not self.outputs: return head
         blocks = [head]
         for o in self.outputs:
             tag = " ERROR" if o.is_error else ""
             loc = f"{o.cell_id} | {o.chapter}" if o.chapter else o.cell_id
             blocks.append(f"[{loc}{tag}]\n{o.text}")
+        if self.failure and self.failure.trace: blocks.append(f"[trace]\n{self.failure.trace}")
         return "\n\n".join(blocks)
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
@@ -93,6 +95,84 @@ def _end_index(nb, chapter: str | None, through: str | None) -> int:
     if through: return find_cell_idx(nb, through) + 1
     return len(nb.cells)
 
+# %% #8f374cdf
+_SUBPROC_RUNNER = """import dataclasses, importlib.util, json, sys
+cfg = json.loads(sys.stdin.read())
+if cfg['pkg_parent'] and importlib.util.find_spec('nbskill.execution') is None:
+    sys.modules.pop('nbskill', None)
+    sys.path.insert(0, cfg['pkg_parent'])
+from nbskill.execution import exec_nb
+res = exec_nb(cfg['path'], python=sys.executable, **cfg['opts'])
+print('\\n' + cfg['mark'] + '\\n' + json.dumps(dataclasses.asdict(res)))"""
+
+def _resolve_python(nb_path: Path, python: str | Path | None = None) -> Path:
+    if python is not None: return Path(os.path.abspath(Path(python).expanduser()))
+    root = project_root(nb_path)
+    for base in (root, root.parent):
+        for rel in (".venv/bin/python", ".venv/Scripts/python.exe"):
+            cand = base / rel
+            if cand.is_file(): return Path(os.path.abspath(cand))
+    return Path(os.path.abspath(sys.executable))
+
+def _same_interpreter(py_exe: Path) -> bool:
+    return os.path.abspath(py_exe) == os.path.abspath(sys.executable) or py_exe.parent.parent == Path(os.path.abspath(sys.prefix))
+
+def _exec_nb_subprocess(nb_path: Path, py_exe: Path, **opts) -> ExecResult:
+    pkg_parent = str(Path(__file__).resolve().parents[1]) if "__file__" in globals() else ""
+    payload = json.dumps(dict(path=str(nb_path), pkg_parent=pkg_parent, mark=_SUBPROC_MARK, opts=opts))
+    proc = subprocess.run([str(py_exe), "-c", _SUBPROC_RUNNER], input=payload, text=True, capture_output=True)
+    if _SUBPROC_MARK not in proc.stdout:
+        raise RuntimeError(f"Subprocess notebook execution failed with {py_exe}: {(proc.stderr or proc.stdout).strip()}")
+    data = json.loads(proc.stdout.rsplit(_SUBPROC_MARK, 1)[1].strip())
+    data["outputs"] = [CellOutput(**o) for o in data.get("outputs", [])]
+    if data.get("failure"): data["failure"] = ExecFailure(**data["failure"])
+    return ExecResult(**data)
+
+# %% #ecaeec67
+def _trace_failure(shell, src: str) -> str:
+    try: from tracefunc import tracefunc
+    except ModuleNotFoundError: return ""
+    try: tree = ast.parse(src)
+    except SyntaxError: return ""
+    target = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            fn = shell.user_ns.get(node.func.id)
+            if callable(fn) and hasattr(fn, "__code__"): target = fn
+    if target is None: return ""
+    try: traces = tracefunc(lambda: exec(compile(src, "<cell>", "exec"), shell.user_ns), target_func=target)
+    except Exception: return ""
+    lines = []
+    for stack, tr in traces:
+        if stack: lines.append(stack)
+        for snippet, (hits, vars_) in list(tr.items())[:25]:
+            vals = ", ".join(f"{k}={v[-1][1]}" for k, v in vars_.items() if v)
+            lines.append(f"  {snippet}  # x{hits}" + (f" ({vals})" if vals else ""))
+    return "\n".join(lines[:30])
+
+def _run_shell_cells(shell, cells, default_eval, ch_map, *, save_outputs, timeout, max_output_chars, trace_on_error):
+    executed, skipped, rendered, failure = [], [], [], None
+    for idx, cell in enumerate(cells):
+        if cell.get("cell_type") != "code": continue
+        cid = str(cell.get("id", f"cell-{idx}"))
+        if not does_cell_eval(cell, default_eval) or not cell_source(cell).strip():
+            skipped.append(cid)
+            continue
+        src = cell_source(cell)
+        outs = shell.run(src, timeout=timeout)
+        executed.append(cid)
+        chap = ch_map.get(idx, '')
+        txt, is_err, tb = _render_cell_outputs(outs, max_chars=max_output_chars)
+        if txt: rendered.append(CellOutput(cid, idx, chap, txt, is_err))
+        if save_outputs:
+            cell.outputs, cell.execution_count = list(outs) if outs else [], len(executed)
+            cell.setdefault("metadata", {}).setdefault("nbskill", {})["executed_hash"] = source_hash(src, length=None)
+        if shell.exc:
+            trace_txt = _trace_failure(shell, src) if trace_on_error else ""
+            failure = ExecFailure(cid, idx, chap, type(shell.exc).__name__, str(shell.exc), tb, trace_txt)
+            break
+    return executed, skipped, rendered, failure
+
 # %% #ce200e19
 def exec_nb(
     path: str | Path,  # Notebook to execute
@@ -102,17 +182,21 @@ def exec_nb(
     save_outputs: bool = True,  # Persist cell outputs and `executed_hash` metadata to disk
     timeout: int | None = None,  # Optional per-cell timeout in seconds
     max_output_chars: int | None = 800,  # Max characters per cell in `ExecResult.outputs` (`None` = unlimited)
+    python: str | Path | None = None,  # Python interpreter (defaults to nearest project `.venv`)
+    trace_on_error: bool = False,  # Capture a `tracefunc` line trace on cell failure when installed
 ) -> ExecResult:
     "Execute code cells in `path`, saving outputs by default and returning rendered cell outputs."
     p = Path(path).expanduser()
+    py_exe = _resolve_python(p, python)
+    if not _same_interpreter(py_exe):
+        return _exec_nb_subprocess(p, py_exe, chapter=chapter, through=through, save_outputs=save_outputs,
+            timeout=timeout, max_output_chars=max_output_chars, trace_on_error=trace_on_error)
     nb = read_nb(p)
-    end = _end_index(nb, chapter, through)
-    default_eval = fm_default_eval(nb_frontmatter(nb))
+    end, default_eval = _end_index(nb, chapter, through), fm_default_eval(nb_frontmatter(nb))
     ch_map = {i: ch.title for ch in chapters(nb) for i in range(ch.start, ch.end)}
     root_str = str(project_root(p))
     added_path = root_str not in sys.path
     if added_path: sys.path.insert(0, root_str)
-    executed, skipped, rendered, failure = [], [], [], None
     saved_io = (sys.stdout, sys.stderr)
     ip_mod = sys.modules.get("IPython")
     outer_ip = ip_mod.get_ipython() if ip_mod and hasattr(ip_mod, "get_ipython") else None
@@ -120,25 +204,8 @@ def exec_nb(
     shell = None
     try:
         shell = CaptureShell()
-        for idx, cell in enumerate(nb.cells[:end]):
-            if cell.get("cell_type") != "code": continue
-            cid = str(cell.get("id", f"cell-{idx}"))
-            if not does_cell_eval(cell, default_eval) or not cell_source(cell).strip():
-                skipped.append(cid)
-                continue
-            outs = shell.run(cell_source(cell), timeout=timeout)
-            executed.append(cid)
-            chap = ch_map.get(idx, '')
-            txt, is_err, tb = _render_cell_outputs(outs, max_chars=max_output_chars)
-            if txt: rendered.append(CellOutput(cid, idx, chap, txt, is_err))
-            if save_outputs:
-                cell.outputs = list(outs) if outs else []
-                cell.execution_count = len(executed)
-                meta = cell.setdefault("metadata", {})
-                meta.setdefault("nbskill", {})["executed_hash"] = source_hash(cell_source(cell), length=None)
-            if shell.exc:
-                failure = ExecFailure(cid, idx, chap, type(shell.exc).__name__, str(shell.exc), tb)
-                break
+        executed, skipped, rendered, failure = _run_shell_cells(shell, nb.cells[:end], default_eval, ch_map,
+            save_outputs=save_outputs, timeout=timeout, max_output_chars=max_output_chars, trace_on_error=trace_on_error)
     finally:
         if shell is not None: shell.close()
         sys.stdout, sys.stderr = saved_io
@@ -180,6 +247,8 @@ def exec_nbs(
     timeout: int | None = None,  # Optional per-cell timeout in seconds
     max_output_chars: int | None = 800,  # Max characters per cell in each `ExecResult`
     stop_on_error: bool = False,  # Stop at the first failing notebook
+    python: str | Path | None = None,  # Python interpreter (defaults to nearest project `.venv`)
+    trace_on_error: bool = False,  # Capture a `tracefunc` line trace on cell failure when installed
 ) -> BatchExecResult:
     "Execute multiple notebooks in order, optionally skipping already-clean notebooks."
     paths = [Path(p).expanduser() for p in path] if isinstance(path, (list, tuple)) else notebook_paths(path)
@@ -189,7 +258,8 @@ def exec_nbs(
         if only_dirty and not _needs_exec(nb_path):
             skipped.append(str(nb_path))
             continue
-        res = exec_nb(nb_path, save_outputs=save_outputs, timeout=timeout, max_output_chars=max_output_chars)
+        res = exec_nb(nb_path, save_outputs=save_outputs, timeout=timeout, max_output_chars=max_output_chars,
+            python=python, trace_on_error=trace_on_error)
         results.append(res)
         if stop_on_error and not res.ok: break
     return BatchExecResult(label, results, skipped)

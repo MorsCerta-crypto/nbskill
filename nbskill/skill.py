@@ -5,7 +5,7 @@ Use `nbskill` for notebook semantics, single- and multi-repo graphs, impact anal
 ### Workflow
 
 - Ownership: `generated_owner(py_path)` before editing `.py`; edit owning `.ipynb` when returned; migrate with `py_to_nb(py_path, dry_run=True)`.
-- Orient: `nb_arch(path)` (hubs, layers, communities, inversions; accepts `list[Path]` for multi-repo graphs), `nb_map(path)`, `cell_semantics(path)`.
+- Orient: `nb_arch(path)` (hubs, layers, communities, inversions; accepts `list[Path]` for multi-repo graphs), `nb_map(path, brief=True)` (one line per notebook; omit `brief` for chapter detail), `cell_semantics(path)`.
 - Inspect: `impact(target, scope)` (transitive blast radius + `ship-test` and `pytest` commands; accepts `list[Path]`), `trace_path(src, dst, scope)`, `chapter_context(path, chapter)`, `symbol_context(target, scope)`, `search_nb(pattern, path, ...)` (accelerated via `rgapi.nbrg` when installed).
 - Create and edit: `create_nb` and `edit_nb` for atomic cell/metadata ops; prefer `exhash` for line-level edits using emitted `lnhash` addresses.
 - Execute: `exec_nb` and `exec_nbs(..., only_dirty=True)` resolve the nearest project `.venv` (in-process `CaptureShell` when matching `sys.executable`, isolated subprocess otherwise), honor Fastship `eval`/`skip-execution`, save outputs and `executed_hash`, and optionally attach a `tracefunc` line trace (`trace_on_error=True`).

@@ -190,11 +190,16 @@ class ProjectMap:
     "Structured outline of one or more notebooks."
     root: str
     notebooks: list[NotebookSummary] = field(default_factory=list)
+    brief: bool = False
 
     def __str__(self) -> str:
         lines = []
         for nb in self.notebooks:
             exp = f" -> {nb.exported_py}" if nb.exported_py else ""
+            if self.brief:
+                n_syms = sum(len(ch.defs) for ch in nb.chapters)
+                lines.append(f"{nb.path} — {nb.title} ({len(nb.chapters)} ch, {n_syms} syms, {nb.hidden_pct}% hidden{exp})")
+                continue
             lines.append(f"{nb.path} — {nb.title} ({nb.cell_count} cells, {nb.hidden_pct}% hidden{exp})")
             if nb.subtitle: lines.append(f"  > {nb.subtitle}")
             for ch in nb.chapters:
@@ -202,7 +207,8 @@ class ProjectMap:
                 rbits = ", ".join(f"{k}:{v}" for k, v in ch.roles.items() if k != "heading")
                 rtag = f" ({rbits})" if rbits else ""
                 lines.append(f"  - {ch.title} [{ch.start}..{ch.end}]{rtag}{syms}")
-        if len(self.notebooks) > 15: lines.append(f"\n(Tip: {len(self.notebooks)} notebooks — call `nb_arch({self.root!r})` for a compact architecture overview.)")
+        if not self.brief and len(self.notebooks) > 15:
+            lines.append(f"\n(Tip: {len(self.notebooks)} notebooks — call `nb_map({self.root!r}, brief=True)` or `nb_arch({self.root!r})` for a compact overview.)")
         return "\n".join(lines) or f"No notebooks under {self.root}"
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
@@ -222,7 +228,11 @@ def _rel_label(p: Path, root: Path) -> str:
     try: return p.resolve().relative_to(root.resolve()).as_posix()
     except ValueError: return str(p)
 
-def nb_map(path: str | Path = ".") -> ProjectMap:
+def nb_map(
+    path: str | Path = ".",  # Project root, notebooks directory, or single notebook
+    *,
+    brief: bool = False,  # Render one summary line per notebook instead of every chapter
+) -> ProjectMap:
     "Map notebooks, H2 chapters, exported symbols, and hidden-cell ratios under `path`."
     p = Path(path).expanduser()
     root = project_root(p)
@@ -240,7 +250,7 @@ def nb_map(path: str | Path = ".") -> ProjectMap:
             ch.roles = {role: sum(role in s.roles for s in semantics[ch.start:ch.end])
                 for role in sorted({role for s in semantics[ch.start:ch.end] for role in s.roles})}
         entries.append(NotebookSummary(_rel_label(nb_path, root), title, sub, exp_label, len(nb.cells), len(code_cells), hidden, chaps))
-    return ProjectMap(str(p), entries)
+    return ProjectMap(str(p), entries, brief=brief)
 
 # %% #cfc65e54
 @dataclass  # chkstyle: ignore - Keep the context record fields and display together before the integration lesson.

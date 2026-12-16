@@ -363,6 +363,8 @@ def test_cell_semantics_and_tool_integration(tmp_path):
     with pytest.raises(ValueError, match="Unknown relation"): nbs.search_nb(".", nb_path, relation="invalid")
 
     assert "export:" in str(nbs.nb_map(nb_path))
+    brief_map = str(nbs.nb_map(nb_path, brief=True))
+    assert len(brief_map.splitlines()) == 1 and "1 ch" in brief_map and "syms" in brief_map
     ch_txt = str(nbs.chapter_context(nb_path, "Workbook"))
     assert "roles=doc_export,example,test" in ch_txt and "tests=Workbook.save" in ch_txt
 

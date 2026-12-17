@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from execnb.shell import CaptureShell
 from fastcore.nbio import does_cell_eval, fm_default_eval, nb_frontmatter, read_nb, write_nb
-from .core import cell_source, chapters, find_cell_idx, notebook_paths, project_root, source_hash
+from .core import cell_source, chapters, find_cell_idx, notebook_paths, project_root, source_hash, track_usage
 from .state import notebook_state
 
 # %% #484c2c85
@@ -174,6 +174,7 @@ def _run_shell_cells(shell, cells, default_eval, ch_map, *, save_outputs, timeou
     return executed, skipped, rendered, failure
 
 # %% #ce200e19
+@track_usage
 def exec_nb(
     path: str | Path,  # Notebook to execute
     *,
@@ -239,6 +240,7 @@ def _needs_exec(nb_path: Path) -> bool:
     counts = notebook_state(nb_path).counts
     return any(counts.get(k, 0) for k in ("dirty", "stale", "error", "unknown"))
 
+@track_usage
 def exec_nbs(
     path: str | Path | list = ".",  # Notebook, directory, or list of notebook paths
     *,

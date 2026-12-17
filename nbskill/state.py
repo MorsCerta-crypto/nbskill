@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastcore.nbio import dict2nb, does_cell_eval, fm_default_eval, nb_frontmatter, read_nb
 
-from .core import cell_source, chapters, clean_python_source, project_root, source_hash
+from .core import cell_source, chapters, clean_python_source, project_root, source_hash, track_usage
 
 # %% #a768b5f5
 @dataclass
@@ -107,6 +107,7 @@ def _propagate_staleness(records):
                 r.state, r.stale_from, changed = "stale", sorted(roots), True
 
 # %% #22a7e2e2
+@track_usage
 def notebook_state(path: str | Path) -> NotebookState:
     "Return execution freshness and likely downstream staleness for `path` without running code."
     p = Path(path).expanduser()
@@ -157,6 +158,7 @@ def _git_nb(path: Path, ref: str):
     res = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{rel}"], capture_output=True, text=True)
     return dict2nb(json.loads(res.stdout)) if res.returncode == 0 else None
 
+@track_usage
 def diff_nb(
     path: str | Path,  # Notebook to diff
     ref_a: str | None = "HEAD",  # Base Git revision, or `None` for empty baseline

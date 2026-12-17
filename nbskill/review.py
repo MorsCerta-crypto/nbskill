@@ -17,7 +17,7 @@ from fastcore.tools import lnhash
 from .context import cell_semantics
 from .core import (cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
-    notebook_default_exp, notebook_export_targets, notebook_paths, parse_cell_ast, project_root)
+    notebook_default_exp, notebook_export_targets, notebook_paths, parse_cell_ast, project_root, track_usage)
 from .graph import ProjectGraph, nb_graph
 from .state import cell_dependencies, diff_nb
 
@@ -56,6 +56,13 @@ class ReviewReport:
 
     @property
     def ok(self) -> bool: return not any(d.severity == "error" for d in self.diagnostics)
+
+    @property
+    def findings(self) -> list[Diagnostic]: return self.diagnostics
+
+    def __len__(self) -> int: return len(self.diagnostics)
+    def __iter__(self): return iter(self.diagnostics)
+    def __getitem__(self, i): return self.diagnostics[i]
 
     @property
     def counts(self) -> dict[str, int]:
@@ -574,7 +581,8 @@ def _split_since(diags: list[Diagnostic], changed: set[str], cells_by_file: dict
     return active, suppressed
 
 # %% #d8ecc1c5
-def review_nb(  # chkstyle: ignore - Aggregate the independent checks before the complete review example.
+@track_usage  # chkstyle: ignore - Aggregate the independent checks before the complete review example.
+def review_nb(
     path: str | Path = ".",  # Notebook or directory to review
     *,
     include_style: bool = True,  # Include `chkstyle` code and baseline narrative findings
@@ -582,7 +590,9 @@ def review_nb(  # chkstyle: ignore - Aggregate the independent checks before the
     strict: bool = False,  # Raise `RuntimeError` when any active finding exists
     since: str | None = None,  # Limit active findings to files/cells changed since this git ref
 ) -> ReviewReport:
-    "Run structural, state, narrative, architecture, and optional `chkstyle` diagnostics on notebooks under `path`."
+    """Run structural, state, narrative, architecture, and optional `chkstyle` diagnostics on notebooks under `path`.
+
+    Returns a `ReviewReport` (`.diagnostics`/`.findings`, iterable/indexable, `.ok`, `.counts`, `.summary()`, `.suppressed`)."""
     p = Path(path).expanduser()
     root = project_root(p)
     cfg = _load_nbskill_config(root)

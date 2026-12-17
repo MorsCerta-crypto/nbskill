@@ -16,7 +16,7 @@ from fastcore.nbio import read_nb
 
 from .core import (_delegates_target, _patch_receiver, cell_defs, cell_export_kind, cell_export_module, cell_imports,
     cell_source, chapters, handwritten_py_paths, is_exported, notebook_default_exp, notebook_export_targets, notebook_paths,
-    package_name, parse_cell_ast, project_root)
+    package_name, parse_cell_ast, project_root, track_usage)
 
 # %% #1d384705
 _BACKTICK_REF_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)`")  # chkstyle: ignore - Node records form one graph schema; the serialization lesson follows the complete schema.
@@ -659,6 +659,7 @@ class ArchReport:
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
 # %% #41b17412
+@track_usage
 def nb_arch(
     path: str | Path | list | tuple = ".",  # Project root, notebooks directory, or list of roots
     *,
@@ -770,6 +771,7 @@ def _resolve_target_ids(g: ProjectGraph, query: str) -> list[str]:
     hint = f" Closest: {', '.join(close)}" if close else ""
     raise ValueError(f"Target {query!r} not found in graph.{hint}")
 
+@track_usage
 def impact(
     target: str,  # Symbol (`tax`, `Money.gross`), notebook (`00_core.ipynb`), or `nb.ipynb#Chapter`
     scope: str | Path | list | tuple = ".",  # Project root, directory, or list of roots
@@ -811,6 +813,7 @@ class PathTrace:
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
+@track_usage
 def trace_path(
     src: str,  # Starting notebook, module, or symbol
     dst: str,  # Target notebook, module, or symbol

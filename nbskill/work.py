@@ -16,7 +16,7 @@ from pathlib import Path
 from fastcore.nbio import mk_cell, new_nb, read_nb, validate_nb, write_nb
 
 from .core import (cell_defs, cell_directives, cell_source, chapters, find_cell_idx, generated_owner,
-    is_exported, is_generated_py, notebook_default_exp, package_name, parse_cell_ast, parse_cells, project_root, source_hash, strip_directives)
+    is_exported, is_generated_py, notebook_default_exp, package_name, parse_cell_ast, parse_cells, project_root, source_hash, strip_directives, track_usage)
 from .state import nb_diff_lines
 
 # %% #bc075bc5
@@ -68,6 +68,7 @@ def _has_leading_heading(cells: list, prefix: str) -> bool:
             if line.strip().startswith(prefix): return True
     return False
 
+@track_usage
 def create_nb(
     path: str | Path,  # Destination `.ipynb` path
     content: str | list | None = None,  # `%%markdown`/`%%code` text spec, list of cell dicts/`NbCell`s, or `None`
@@ -364,6 +365,7 @@ def _infer_py_context(py_path: Path) -> tuple[str, tuple, Path]:
     return py_path.stem, tuple(pkg_chain), nb_dir / f"{py_path.stem}.ipynb"
 
 # %% #47da3941
+@track_usage
 def py_to_nb(
     py_path: str | Path,  # Source `.py` file to convert
     nb_path: str | Path | None = None,  # Destination `.ipynb` path (defaults to `ship/<stem>.ipynb`, an existing `nbs/`, or sibling `.ipynb`)
@@ -405,6 +407,9 @@ class EditResult:
     ops_applied: int
     diff: str
     inserted_ids: list[str] = field(default_factory=list)
+
+    @property
+    def inserted(self) -> list[str]: return self.inserted_ids
 
     def __str__(self) -> str:
         mode = "dry-run" if self.dry_run else ("written" if self.changed else "unchanged")
@@ -563,25 +568,44 @@ def _move_cell(nb, op):
     else: nb.cells.append(cell)
 
 # %% #32eab99e
+_OP_REQ = dict(replace_text=("cell_id", "old", "new"), replace_cell=("cell_id", "source"), insert_cell=("source",),
+    delete_cell=("cell_id",), move_cell=("cell_id",), split_cell=("cell_id",), merge_cells=("cell_ids",), set_meta=("meta",))
+
 def _apply_op(nb, op: dict, inserted: list[str]):
+    if not isinstance(op, dict): raise ValueError(f"Edit op must be a dict, got {type(op).__name__}")
     kind = op.get("op")
+    if kind not in _OP_REQ:
+        hint = " (use 'insert_cell' with 'after'/'before')" if kind in ("insert_after", "insert_before") else ""
+        raise ValueError(f"Unknown edit op {kind!r}{hint}; valid ops: {', '.join(_OP_REQ)}")
+    if missing := [k for k in _OP_REQ[kind] if k not in op]:
+        raise ValueError(f"Edit op {kind!r} missing required key(s): {', '.join(missing)}")
     if kind == "split_cell": return _split_cell(nb, op, inserted)
     if kind == "insert_cell":
         inserted.append(_insert_cell(nb, op))
         return
     handlers = dict(replace_text=_replace_text, replace_cell=_replace_cell, delete_cell=_delete_cell, move_cell=_move_cell,
         merge_cells=_merge_cells, set_meta=_set_meta)
-    if kind not in handlers: raise ValueError(f"Unknown edit op {kind!r}")
     handlers[kind](nb, op)
 
 # %% #5cabeff9
+@track_usage
 def edit_nb(
     path: str | Path,  # Notebook to modify
     ops: list[dict],  # Ordered list of edit operations
     *,
     dry_run: bool = False,  # Preview diff without writing to disk
 ) -> EditResult:
-    "Apply `ops` atomically with strict match and hash checks, returning a clean cell diff."
+    """Apply `ops` atomically with strict match and hash checks, returning a clean cell diff.
+
+    Supported op dicts (optional `expected_hash` on targeted edits):
+    - `replace_text`: `cell_id`, `old`, `new` (optional `replace_all=True`)
+    - `replace_cell`: `cell_id`, `source` (optional `cell_type`)
+    - `insert_cell`: `source` (optional `before`/`after`, `cell_type='code'`)
+    - `delete_cell`: `cell_id`
+    - `move_cell`: `cell_id` (optional `before`/`after`)
+    - `split_cell`: `cell_id`, and one of `at_line` (1-based) or `at_symbol` (optional `preserve_export=True`)
+    - `merge_cells`: `cell_ids` (list of >=2 IDs; optional `separator`, `expected_hashes`)
+    - `set_meta`: `meta` dict (`None` deletes keys; optional `cell_id`, `replace=True`)"""
     p = Path(path).expanduser()
     orig = read_nb(p)
     draft = copy.deepcopy(orig)

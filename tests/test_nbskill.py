@@ -458,3 +458,21 @@ def test_phase1_exec_subprocess_and_trace_on_error(tmp_path):
     write_nb(new_nb([mk_cell("def boom(v):\n    y = v + 1\n    return y / 0"), mk_cell("boom(4)")]), fail_nb)
     fail_res = nbs.exec_nb(fail_nb, save_outputs=False, trace_on_error=True)
     assert not fail_res.ok and fail_res.failure.ename == "ZeroDivisionError"
+
+
+def test_usage_logging_contract(tmp_path, monkeypatch):
+    import json
+    from nbskill.core import usage_log_path
+    assert usage_log_path() is None
+    log_p, nb_p = tmp_path / "usage.jsonl", tmp_path / "demo.ipynb"
+    write_nb(new_nb([mk_cell("#| default_exp demo"), mk_cell("## Demo", "markdown"), mk_cell("x = 1")]), nb_p)
+    cid = read_nb(nb_p).cells[2].id
+    monkeypatch.setenv("NBSKILL_USAGE_LOG", str(log_p))
+
+    nbs.review_nb(nb_p, include_style=False, include_arch=False)
+    nbs.edit_nb(nb_p, [dict(op="insert_cell", after=cid, source="y = 2")])
+    with pytest.raises(ValueError, match="insert_cell"): nbs.edit_nb(nb_p, [dict(op="insert_after", after=cid, source="z = 3")])
+
+    rows = [json.loads(ln) for ln in log_p.read_text(encoding="utf-8").splitlines()]
+    assert [r["tool"] for r in rows] == ["review_nb", "edit_nb", "edit_nb"]
+    assert rows[1]["params"]["ops"] == ["insert_cell"] and not rows[2]["ok"] and "ValueError" in rows[2]["error"]

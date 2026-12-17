@@ -352,7 +352,7 @@ def _infer_py_context(py_path: Path) -> tuple[str, tuple, Path]:
             parts = rel.with_suffix('').parts
             mod_parts = parts[:-1] if parts and parts[-1] == "__init__" else parts
             exp = ".".join(mod_parts) if mod_parts else py_path.stem
-            nb_dir = next((root / d for d in ("ship", "nbs") if (root / d).is_dir()), py_path.parent)
+            nb_dir = (root / "ship") if (root / "ship").is_dir() else py_path.parent
             nb_name = f"{mod_parts[-1]}.ipynb" if mod_parts else f"{py_path.stem}.ipynb"
             return exp, (pkg, *parts[:-1]), nb_dir / nb_name
         except ValueError: pass
@@ -361,14 +361,14 @@ def _infer_py_context(py_path: Path) -> tuple[str, tuple, Path]:
         pkg_chain.append(cur.name)
         cur = cur.parent
     pkg_chain.reverse()
-    nb_dir = next((root / d for d in ("ship", "nbs") if (root / d).is_dir()), py_path.parent)
+    nb_dir = (root / "ship") if (root / "ship").is_dir() else py_path.parent
     return py_path.stem, tuple(pkg_chain), nb_dir / f"{py_path.stem}.ipynb"
 
 # %% #47da3941
 @track_usage
 def py_to_nb(
     py_path: str | Path,  # Source `.py` file to convert
-    nb_path: str | Path | None = None,  # Destination `.ipynb` path (defaults to `ship/<stem>.ipynb`, an existing `nbs/`, or sibling `.ipynb`)
+    nb_path: str | Path | None = None,  # Destination `.ipynb` path (defaults to `ship/<stem>.ipynb` or sibling `.ipynb`)
     *,
     default_exp: str | None = None,  # Override inferred `#| default_exp` module name
     title: str | None = None,  # Override H1 notebook title

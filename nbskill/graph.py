@@ -21,7 +21,7 @@ from .core import (_delegates_target, _patch_receiver, cell_defs, cell_export_ki
 # %% #1d384705
 _BACKTICK_REF_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)`")  # chkstyle: ignore - Node records form one graph schema; the serialization lesson follows the complete schema.
 _NUM_PREFIX_RE = re.compile(r"^(\d+)[a-z]?_")
-_SOURCE_DIRS = ("ship", "nbs")
+_SOURCE_DIRS = ("ship",)
 _COMMON_ATTRS = frozenset(r"""get set items keys values append extend insert pop remove clear copy update add discard union sort reverse count index join split
 rsplit splitlines strip lstrip rstrip replace format lower upper startswith endswith encode decode read write close open exists is_file is_dir mkdir
 resolve relative_to match search findall sub group groups read_text write_text""".split())

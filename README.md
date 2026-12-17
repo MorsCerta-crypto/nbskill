@@ -32,7 +32,7 @@ nbskill = { git = "https://github.com/MorsCerta-crypto/nbskill.git", tag = "v0.0
 Map the notebooks in a repository and run a structural, state, narrative, and style review in two calls.
 
 ```python
-nbs_dir = next((Path(d) for d in ("ship", "nbs") if Path(d).is_dir()), Path("."))
+nbs_dir = Path("ship") if Path("ship").is_dir() else Path(".")
 arch = nb_arch(nbs_dir)
 project_map = nb_map(nbs_dir)
 report = review_nb(nbs_dir)
@@ -42,35 +42,35 @@ arch
 
 ```text
 Architecture /Users/macbook/Projects/ease-ws/nbskill (pkg=nbskill)
-Files: 7 library nbs, 1 unexported nbs, 2 handwritten .py, 1 test .py | 227 symbols, 850 edges
+Files: 7 library nbs, 1 unexported nbs, 2 handwritten .py, 1 test .py | 311 symbols, 981 edges
 
 God Hubs (highest fan-in / centrality):
   - ship/00_core.ipynb (in=7, out=0, L0): Core [nbskill.core]
   - ship/01_state.ipynb (in=5, out=1, L1): State and diffs [nbskill.state]
   - ship/02_graph.ipynb (in=3, out=1, L1): Project graph [nbskill.graph]
+  - ship/03_context.ipynb (in=2, out=3, L2): Context search [nbskill.context]
   - ship/04_execution.ipynb (in=1, out=2, L2): Executing notebooks [nbskill.execution]
-  - ship/03_context.ipynb (in=1, out=3, L2): Context search [nbskill.context]
-  - ship/04_review.ipynb (in=1, out=3, L2): Structural and style review [nbskill.review]
+  - ship/04_review.ipynb (in=1, out=4, L3): Structural and style review [nbskill.review]
   - ship/05_work.ipynb (in=1, out=3, L3): Creating, editing, and executing notebooks [nbskill.work]
 
 Entrypoints & Facades (highest fan-out):
   - nbskill/skill.py (out=6, in=0, L4): skill
+  - ship/04_review.ipynb (out=4, in=1, L3): Structural and style review
   - ship/05_work.ipynb (out=3, in=1, L3): Creating, editing, and executing notebooks
-  - ship/03_context.ipynb (out=3, in=1, L2): Context search
-  - ship/04_review.ipynb (out=3, in=1, L2): Structural and style review
+  - ship/03_context.ipynb (out=3, in=2, L2): Context search
   - ship/04_execution.ipynb (out=2, in=1, L2): Executing notebooks
   - ship/01_state.ipynb (out=1, in=5, L1): State and diffs
   - ship/02_graph.ipynb (out=1, in=3, L1): Project graph
 
 Subsystem Communities (2 shown, 2 standalone):
-  - [0] State and diffs (4 nbs, hub=01_state.ipynb) | key: CellState, NotebookState, cell_dependencies, notebook_state
+  - [0] State and diffs (4 nbs, hub=01_state.ipynb) | key: CellState, NotebookState, NotebookState.by_id, cell_dependencies
   - [1] Executing notebooks (2 nbs, hub=04_execution.ipynb) | key: CellOutput, ExecFailure, ExecResult, exec_nb
 
 Dependency Layers (foundation -> top):
   L0: 00_core.ipynb
   L1: 01_state.ipynb, 02_graph.ipynb
-  L2: 03_context.ipynb, 04_execution.ipynb, 04_review.ipynb
-  L3: 05_work.ipynb
+  L2: 03_context.ipynb, 04_execution.ipynb
+  L3: 04_review.ipynb, 05_work.ipynb
 
 Unexported notebooks (1): ship/index.ipynb
 ```

@@ -22,7 +22,7 @@ Raw graph export (`.to_mermaid()`, `.to_json()`): `from nbskill.graph import nb_
 - State: dedicated import cells; never rely on `#| eval: false` bindings or reassign shared names; `#| hide` only for distracting setup, never logic or style suppression.
 
 ```python
-nbs_dir = next((Path(d) for d in ("ship", "nbs") if Path(d).is_dir()), Path("."))
+nbs_dir = Path("ship") if Path("ship").is_dir() else Path(".")
 owner = generated_owner(Path("nbskill/core.py")) if Path("nbskill/core.py").is_file() else None
 arch = nb_arch(nbs_dir)
 proj = nb_map(nbs_dir)

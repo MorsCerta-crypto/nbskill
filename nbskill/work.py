@@ -576,9 +576,12 @@ def _apply_op(nb, op: dict, inserted: list[str]):
     kind = op.get("op")
     if kind not in _OP_REQ:
         hint = " (use 'insert_cell' with 'after'/'before')" if kind in ("insert_after", "insert_before") else ""
-        raise ValueError(f"Unknown edit op {kind!r}{hint}; valid ops: {', '.join(_OP_REQ)}")
+        schemas = ', '.join(f"{k}({', '.join(v)})" for k, v in _OP_REQ.items())
+        raise ValueError(f"Unknown edit op {kind!r}{hint}; valid ops: {schemas}")
     if missing := [k for k in _OP_REQ[kind] if k not in op]:
-        raise ValueError(f"Edit op {kind!r} missing required key(s): {', '.join(missing)}")
+        alias = [k for k in ("cell", "id") if k in op] if "cell_id" in missing else []
+        hint = f" (use 'cell_id', not {alias[0]!r})" if alias else ""
+        raise ValueError(f"Edit op {kind!r} missing required key(s): {', '.join(missing)}{hint}; required: {', '.join(_OP_REQ[kind])}")
     if kind == "split_cell": return _split_cell(nb, op, inserted)
     if kind == "insert_cell":
         inserted.append(_insert_cell(nb, op))

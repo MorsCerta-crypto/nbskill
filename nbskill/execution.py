@@ -98,7 +98,9 @@ def _end_index(nb, chapter: str | None, through: str | None) -> int:
 # %% #8f374cdf
 _SUBPROC_RUNNER = """import dataclasses, importlib.util, json, sys
 cfg = json.loads(sys.stdin.read())
-if cfg['pkg_parent'] and importlib.util.find_spec('nbskill.execution') is None:
+try: has_exec = importlib.util.find_spec('nbskill.execution') is not None
+except ModuleNotFoundError: has_exec = False
+if cfg['pkg_parent'] and not has_exec:
     sys.modules.pop('nbskill', None)
     sys.path.insert(0, cfg['pkg_parent'])
 from nbskill.execution import exec_nb
@@ -120,7 +122,8 @@ def _same_interpreter(py_exe: Path) -> bool:
 def _exec_nb_subprocess(nb_path: Path, py_exe: Path, **opts) -> ExecResult:
     pkg_parent = str(Path(__file__).resolve().parents[1]) if "__file__" in globals() else ""
     payload = json.dumps(dict(path=str(nb_path), pkg_parent=pkg_parent, mark=_SUBPROC_MARK, opts=opts))
-    proc = subprocess.run([str(py_exe), "-c", _SUBPROC_RUNNER], input=payload, text=True, capture_output=True)
+    proc = subprocess.run([str(py_exe), "-c", _SUBPROC_RUNNER], input=payload, text=True, capture_output=True,
+        env={**os.environ, "NBSKILL_USAGE_LOG": "0"})
     if _SUBPROC_MARK not in proc.stdout:
         raise RuntimeError(f"Subprocess notebook execution failed with {py_exe}: {(proc.stderr or proc.stdout).strip()}")
     data = json.loads(proc.stdout.rsplit(_SUBPROC_MARK, 1)[1].strip())
@@ -198,17 +201,20 @@ def exec_nb(
     root_str = str(project_root(p))
     added_path = root_str not in sys.path
     if added_path: sys.path.insert(0, root_str)
-    saved_io = (sys.stdout, sys.stderr)
+    saved_io, saved_usage = (sys.stdout, sys.stderr), os.environ.get("NBSKILL_USAGE_LOG")
     ip_mod = sys.modules.get("IPython")
     outer_ip = ip_mod.get_ipython() if ip_mod and hasattr(ip_mod, "get_ipython") else None
     saved_pub = getattr(outer_ip, "display_pub", None) if outer_ip is not None else None
     shell = None
     try:
+        os.environ["NBSKILL_USAGE_LOG"] = "0"
         shell = CaptureShell()
         executed, skipped, rendered, failure = _run_shell_cells(shell, nb.cells[:end], default_eval, ch_map,
             save_outputs=save_outputs, timeout=timeout, max_output_chars=max_output_chars, trace_on_error=trace_on_error)
     finally:
         if shell is not None: shell.close()
+        if saved_usage is None: os.environ.pop("NBSKILL_USAGE_LOG", None)
+        else: os.environ["NBSKILL_USAGE_LOG"] = saved_usage
         sys.stdout, sys.stderr = saved_io
         if outer_ip is not None and saved_pub is not None: outer_ip.display_pub = saved_pub
         if added_path and root_str in sys.path: sys.path.remove(root_str)

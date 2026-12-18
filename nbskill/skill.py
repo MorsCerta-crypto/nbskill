@@ -6,10 +6,10 @@ Use `nbskill` for notebook semantics, single- and multi-repo graphs, impact anal
 
 - Ownership: `generated_owner(py_path)` before editing `.py`; edit owning `.ipynb` when returned; migrate with `py_to_nb(py_path, dry_run=True)`.
 - Orient: `nb_arch(path)` (hubs, layers, communities, inversions; accepts `list[Path]` for multi-repo graphs), `nb_map(path, brief=True)` (one line per notebook; omit `brief` for chapter detail), `cell_semantics(path)`.
-- Inspect: `impact(target, scope)` (transitive blast radius + `ship-test` and `pytest` commands; accepts `list[Path]`), `trace_path(src, dst, scope)`, `chapter_context(path, chapter)`, `symbol_context(target, scope)`, `search_nb(pattern, path, ...)` (accelerated via `rgapi.nbrg` when installed).
-- Create and edit: `create_nb` and `edit_nb` for atomic cell/metadata ops; prefer `exhash` for line-level edits using emitted `lnhash` addresses.
+- Inspect: `impact(target, scope)` (transitive blast radius + `ship-test` and `pytest` commands; accepts `list[Path]`), `trace_path(src, dst, scope)`, `chapter_context(path, chapter)`, `symbol_context(target, scope)`, `search_nb(pattern, path, ..., use_regex=True)` (`rgapi.nbrg` when installed; `use_regex=False` literal).
+- Create and edit: `create_nb` and `edit_nb` for atomic cell/metadata ops (targeted ops take `cell_id`); prefer `exhash` for line-level edits using emitted `lnhash` addresses.
 - Execute: `exec_nb` and `exec_nbs(..., only_dirty=True)` resolve the nearest project `.venv` (in-process `CaptureShell` when matching `sys.executable`, isolated subprocess otherwise), honor Fastship `eval`/`skip-execution`, save outputs and `executed_hash`, and optionally attach a `tracefunc` line trace (`trace_on_error=True`).
-- Review and ship: `review_nb(path, since="HEAD", strict=True)` runs structure, state, narrative, architecture (single-notebook and project-wide, plus `[tool.nbskill]` `ignore`, `skip_paths`, `layers`, `forbidden_imports`), and deduplicated `chkstyle`. With `since=`, unchanged legacy findings move to `.suppressed` and stay summarized in `.summary()`. Inspect changes with `diff_nb` and freshness with `notebook_state`, then run `ship-export` and `ship-test`.
+- Review and ship: `review_nb(path, since="HEAD")` checks structure, state, narrative, architecture (single-notebook, project-wide, `[tool.nbskill]` `ignore`/`skip_paths`/`layers`/`forbidden_imports`), and deduplicated `chkstyle`; read `.ok` and `.summary()` (`since=` moves unchanged legacy findings to `.suppressed`); `strict=True` raises `RuntimeError` on any finding (CI/assertions only). Check `diff_nb` and `notebook_state`, then `ship-export` and `ship-test`.
 
 Raw graph export (`.to_mermaid()`, `.to_json()`): `from nbskill.graph import nb_graph`. In-memory Python-to-cells conversion: `from nbskill.work import py_to_cells`.
 
@@ -47,7 +47,7 @@ with TemporaryDirectory() as tmp:
     created = py_to_nb(py_p)
     p = Path(created.path)
     res_edit = edit_nb(p, [dict(op="insert_cell", after=created.cell_ids[-1], source="ans = double(21)\nassert ans == 42\nans")])
-    res_run, res_rev = exec_nbs(tmp, only_dirty=True), review_nb(p, strict=True)
+    res_run, res_rev = exec_nbs(tmp, only_dirty=True), review_nb(p)
     test_eq((res_edit.changed, res_run.ok, len(res_run.results), res_run.results[0].outputs[-1].text, res_rev.ok), (True, True, 1, "42", True))
     assert "nbskill.skill" in list_pyskills() and create_nb and exec_nb
 res_run

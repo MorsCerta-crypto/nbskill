@@ -476,3 +476,24 @@ def test_usage_logging_contract(tmp_path, monkeypatch):
     rows = [json.loads(ln) for ln in log_p.read_text(encoding="utf-8").splitlines()]
     assert [r["tool"] for r in rows] == ["review_nb", "edit_nb", "edit_nb"]
     assert rows[1]["params"]["ops"] == ["insert_cell"] and not rows[2]["ok"] and "ValueError" in rows[2]["error"]
+
+
+def test_usage_logging_suppression_and_subprocess_runner(tmp_path, monkeypatch):
+    import json, subprocess, sys
+    from nbskill.core import track_usage
+    from nbskill.execution import _SUBPROC_RUNNER, _exec_nb_subprocess
+    log_p, nb_p = tmp_path / "usage.jsonl", tmp_path / "demo.ipynb"
+    write_nb(new_nb([mk_cell(f"import nbskill.core as c, nbskill.skill as nbs\nassert c.usage_log_path() is None\nnbs.nb_map({str(nb_p)!r})")]), nb_p)
+    monkeypatch.setenv("NBSKILL_USAGE_LOG", str(log_p))
+    assert nbs.exec_nb(nb_p, save_outputs=False).ok
+    assert _exec_nb_subprocess(nb_p, Path(sys.executable), chapter=None, through=None, save_outputs=False, timeout=None, max_output_chars=800, trace_on_error=False).ok
+    @track_usage
+    def _boom(): raise RuntimeError("Header:\n  File 'x.py'\nModuleNotFoundError: nbskill")
+    with pytest.raises(RuntimeError): _boom()
+    rows = [json.loads(ln) for ln in log_p.read_text(encoding="utf-8").splitlines()]
+    assert [r["tool"] for r in rows] == ["exec_nb", "_boom"] and "ModuleNotFoundError: nbskill" in rows[1]["error"]
+    payload = json.dumps(dict(path=str(nb_p), pkg_parent=str(Path(nbs.__file__).resolve().parents[1]), mark="__M__",
+        opts=dict(chapter=None, through=None, save_outputs=False, timeout=None, max_output_chars=800, trace_on_error=False)))
+    patch_fn = "import importlib.util\n_o = importlib.util.find_spec\nimportlib.util.find_spec = lambda n, *a, **k: (_ for _ in ()).throw(ModuleNotFoundError('nbskill')) if n == 'nbskill.execution' else _o(n, *a, **k)\n"
+    proc = subprocess.run([sys.executable, "-c", patch_fn + _SUBPROC_RUNNER], input=payload, text=True, capture_output=True)
+    assert proc.returncode == 0 and "__M__" in proc.stdout

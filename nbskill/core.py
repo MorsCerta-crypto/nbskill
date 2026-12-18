@@ -321,7 +321,9 @@ def track_usage(fn):
         tok, t0, err = _USAGE_ACTIVE.set(True), time.monotonic(), None
         try: return fn(*args, **kwargs)
         except Exception as e:
-            msg = (str(e).splitlines() or [""])[0][:200]
+            lines = [ln.strip() for ln in str(e).splitlines() if ln.strip()]
+            msg = (f"{lines[0][:110]} — {lines[-1][:87]}" if len(lines) > 1 and len(lines[0]) + len(lines[-1]) + 3 > 200
+                else (f"{lines[0]} — {lines[-1]}" if len(lines) > 1 else (lines[0][:200] if lines else "")))
             err = f"{type(e).__name__}: {msg}" if msg else type(e).__name__
             raise
         finally:

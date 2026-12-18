@@ -602,7 +602,7 @@ def _candidate_notebooks(p: Path, pattern: str) -> list[Path]:
 
 # %% #02ced89c
 def search_nb(  # chkstyle: ignore - One bounded traversal implements the search contract.
-    pattern: str,  # Regex pattern (smart-case)
+    pattern: str,  # Regex pattern (smart-case), or literal text when `use_regex=False`
     path: str | Path = ".",  # Notebook or directory to search
     *,
     cell_type: str | None = None,  # Optional 'code' or 'markdown' filter
@@ -611,18 +611,21 @@ def search_nb(  # chkstyle: ignore - One bounded traversal implements the search
     class_name: str | None = None,  # Class owning a definition or referenced method
     symbol: str | None = None,  # Symbol in defines, describes, demonstrates, tests, or `relation`
     relation: str | None = None,  # Semantic relation field ('defines', 'belongs_to', 'describes', 'demonstrates', 'tests', 'depends_on')
+    use_regex: bool = True,  # Treat `pattern` as regex (`False` escapes literal text)
     limit: int = 30,  # Maximum hits to return
 ) -> SearchHits:
     "Search notebook cell sources with chapter context and stable cell IDs."
     valid_rels = ("defines", "belongs_to", "describes", "demonstrates", "tests", "depends_on")
     if relation and relation not in valid_rels: raise ValueError(f"Unknown relation {relation!r}; choose from {valid_rels}")
     flags = 0 if any(ch.isupper() for ch in pattern) else re.IGNORECASE
-    rx = re.compile(pattern, flags)
+    rx_pat = pattern if use_regex else re.escape(pattern)
+    try: rx = re.compile(rx_pat, flags)
+    except re.error as e: raise ValueError(f"Invalid regex {pattern!r}: {e} (pass use_regex=False for literal search)") from e
     p, hits = Path(path).expanduser(), []
     root = project_root(p)
     need_sem = bool(role or class_name or symbol or relation)
     rel_fields = (relation,) if relation else ("defines", "describes", "demonstrates", "tests")
-    for nb_path in _candidate_notebooks(p, pattern):
+    for nb_path in _candidate_notebooks(p, rx_pat):
         nb, rel = read_nb(nb_path), _rel_label(nb_path, root)
         sem_rows = cell_semantics(nb) if need_sem else None
         for ch in chapters(nb):

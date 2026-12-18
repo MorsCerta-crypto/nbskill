@@ -42,22 +42,23 @@ assert project_map.notebooks and arch.counts["library"] and report.ok
 arch
 ```
 
-**Architecture** `nbskill` — 7 library nbs, 1 unexported, 2 handwritten `.py`, 1 tests · 317 symbols, 1029 edges
+**Architecture** `nbskill` — 8 library nbs, 1 unexported, 2 handwritten `.py`, 2 tests · 353 symbols, 1181 edges
 
 | Module | Layer | In | Out | Title |
 |--- |--- |--- |--- |--- |
-| `ship/00_core.ipynb` | L0 | 7 | 0 | Core |
-| `ship/01_state.ipynb` | L1 | 5 | 1 | State and diffs |
-| `ship/02_graph.ipynb` | L1 | 3 | 1 | Project graph |
+| `ship/00_core.ipynb` | L0 | 8 | 0 | Core |
+| `ship/01_state.ipynb` | L1 | 6 | 1 | State and diffs |
+| `ship/02_graph.ipynb` | L1 | 4 | 1 | Project graph |
 | `ship/03_context.ipynb` | L2 | 2 | 3 | Context search |
+| `ship/04_review.ipynb` | L3 | 2 | 4 | Structural and style review |
 | `ship/04_execution.ipynb` | L2 | 1 | 2 | Executing notebooks |
-| `ship/04_review.ipynb` | L3 | 1 | 4 | Structural and style review |
 | `ship/05_work.ipynb` | L3 | 1 | 3 | Creating, editing, and executing notebooks |
+| `ship/06_tidy.ipynb` | L4 | 1 | 4 | Tidying and narrative planning |
 
 ```mermaid
 flowchart LR
     n_nbskill___init___py["__init__.py (L0)"]
-    n_nbskill_skill_py["skill.py (L4)"]
+    n_nbskill_skill_py["skill.py (L5)"]
     n_ship_00_core_ipynb["00_core.ipynb (L0)"]
     n_ship_01_state_ipynb["01_state.ipynb (L1)"]
     n_ship_02_graph_ipynb["02_graph.ipynb (L1)"]
@@ -65,6 +66,7 @@ flowchart LR
     n_ship_04_execution_ipynb["04_execution.ipynb (L2)"]
     n_ship_04_review_ipynb["04_review.ipynb (L3)"]
     n_ship_05_work_ipynb["05_work.ipynb (L3)"]
+    n_ship_06_tidy_ipynb["06_tidy.ipynb (L4)"]
     n_ship_index_ipynb["index.ipynb (L0)"]
     n_ship_01_state_ipynb --> n_ship_00_core_ipynb
     n_ship_02_graph_ipynb --> n_ship_00_core_ipynb
@@ -81,12 +83,17 @@ flowchart LR
     n_ship_05_work_ipynb --> n_ship_00_core_ipynb
     n_ship_05_work_ipynb --> n_ship_01_state_ipynb
     n_ship_05_work_ipynb --> n_ship_04_execution_ipynb
+    n_ship_06_tidy_ipynb --> n_ship_00_core_ipynb
+    n_ship_06_tidy_ipynb --> n_ship_02_graph_ipynb
+    n_ship_06_tidy_ipynb --> n_ship_04_review_ipynb
+    n_ship_06_tidy_ipynb --> n_ship_01_state_ipynb
     n_ship_index_ipynb --> n_nbskill_skill_py
     n_nbskill_skill_py --> n_ship_03_context_ipynb
     n_nbskill_skill_py --> n_ship_00_core_ipynb
     n_nbskill_skill_py --> n_ship_02_graph_ipynb
     n_nbskill_skill_py --> n_ship_04_review_ipynb
     n_nbskill_skill_py --> n_ship_01_state_ipynb
+    n_nbskill_skill_py --> n_ship_06_tidy_ipynb
     n_nbskill_skill_py --> n_ship_05_work_ipynb
 ```
 
@@ -111,6 +118,10 @@ flowchart LR
 | `review_nb(path=".", strict=False)` | Structural, state, semantic narrative, architecture, and `chkstyle` diagnostics (`strict=True` raises on findings) |
 | `diff_nb(path, ref_a="HEAD")` | Cell-level diff with semantic metadata across code and Markdown without JSON or output noise |
 | `notebook_state(path)` | Clean, dirty, stale, error, and unknown execution state per cell |
+| `tidy_nb(path, dry_run=True)` | Mechanically split overloaded defs, headings, imports, and optional `@patch` classes |
+| `tidy_nbs(path=".", dry_run=True)` | Run `tidy_nb` across a directory or list of notebooks |
+| `narrative_plan(path)` | List `long-implementation-run` cuts, `after-prose` and hidden-test quick wins, and `tests/` seeds |
+| `narrative_skip_list(root=".")` | Return sorted relative notebook paths still triggering `chkstyle` narrative rules |
 
 For raw graph serialization (`.to_mermaid()`, `.to_json()`), import [`nb_graph`](https://MorsCerta-crypto.github.io/nbskill/graph.html#nb_graph) from `nbskill.graph`; for in-memory Python-to-cells conversion, import [`py_to_cells`](https://MorsCerta-crypto.github.io/nbskill/work.html#py_to_cells) from `nbskill.work`.
 
@@ -123,4 +134,5 @@ For raw graph serialization (`.to_mermaid()`, `.to_json()`), import [`nb_graph`]
 - `04_review.ipynb`: structural, state, narrative, architecture, hide-balance, and `chkstyle` diagnostics.
 - `04_execution.ipynb`: scoped execution, saved outputs, and Fastship participation rules.
 - `05_work.ipynb`: notebook creation, Python conversion, atomic edits, and skill installation.
+- `06_tidy.ipynb`: mechanical cell/class restructuring, narrative cleanup plans, and `nb-narrative-skip` lists.
 - `nbskill/skill.py`: pure-Python `nbskill.skill` Pyskill entry point and authoring contract.

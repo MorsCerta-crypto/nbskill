@@ -37,6 +37,10 @@ nbskill = { git = "https://github.com/MorsCerta-crypto/nbskill.git", tag = "v0.0
 | `review_nb(path=".", strict=False)` | Structural, state, semantic narrative, architecture, and `chkstyle` diagnostics (`strict=True` raises on findings) |
 | `diff_nb(path, ref_a="HEAD")` | Cell-level diff with semantic metadata across code and Markdown without JSON or output noise |
 | `notebook_state(path)` | Clean, dirty, stale, error, and unknown execution state per cell |
+| `tidy_nb(path, dry_run=True)` | Mechanically split overloaded defs, headings, imports, and optional `@patch` classes |
+| `tidy_nbs(path=".", dry_run=True)` | Run `tidy_nb` across a directory or list of notebooks |
+| `narrative_plan(path)` | List `long-implementation-run` cuts, `after-prose` and hidden-test quick wins, and `tests/` seeds |
+| `narrative_skip_list(root=".")` | Return sorted relative notebook paths still triggering `chkstyle` narrative rules |
 
 For raw graph serialization (`.to_mermaid()`, `.to_json()`), import `nb_graph` from `nbskill.graph`; for in-memory Python-to-cells conversion, import `py_to_cells` from `nbskill.work`.
 
@@ -47,6 +51,7 @@ For raw graph serialization (`.to_mermaid()`, `.to_json()`), import `nb_graph` f
 - `04_review.ipynb`: structural, state, narrative, architecture, hide-balance, and `chkstyle` diagnostics.
 - `04_execution.ipynb`: scoped execution, saved outputs, and Fastship participation rules.
 - `05_work.ipynb`: notebook creation, Python conversion, atomic edits, and skill installation.
+- `06_tidy.ipynb`: mechanical cell/class restructuring, narrative cleanup plans, and `nb-narrative-skip` lists.
 - `nbskill/skill.py`: pure-Python `nbskill.skill` Pyskill entry point and authoring contract."""
 
 __version__ = "0.0.29"

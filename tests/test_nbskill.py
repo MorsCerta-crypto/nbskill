@@ -10,10 +10,9 @@ from nbskill.work import install_skill, install_skill_cli, py_to_cells
 
 
 def test_public_pyskill_surface():
-    expected = {"create_nb", "py_to_nb", "edit_nb", "exec_nb", "exec_nbs",
-        "nb_arch", "impact", "trace_path", "nb_map", "generated_owner",
-        "chapter_context", "symbol_context", "search_nb", "review_nb",
-        "diff_nb", "notebook_state", "cell_semantics"}
+    expected = {"create_nb", "py_to_nb", "edit_nb", "exec_nb", "exec_nbs", "nb_arch", "impact", "trace_path",
+        "nb_map", "generated_owner", "chapter_context", "symbol_context", "search_nb", "review_nb", "diff_nb",
+        "notebook_state", "cell_semantics", "tidy_nb", "tidy_nbs", "narrative_plan", "narrative_skip_list"}
     assert set(nbs.__all__) == expected
 
 

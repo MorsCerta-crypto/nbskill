@@ -8,6 +8,7 @@ Use `nbskill` for notebook semantics, single- and multi-repo graphs, impact anal
 - Orient: `nb_arch(path)` (hubs, layers, communities, inversions; accepts `list[Path]` for multi-repo graphs), `nb_map(path, brief=True)` (one line per notebook; omit `brief` for chapter detail), `cell_semantics(path)`.
 - Inspect: `impact(target, scope)` (transitive blast radius + `ship-test` and `pytest` commands; accepts `list[Path]`), `trace_path(src, dst, scope)`, `chapter_context(path, chapter)`, `symbol_context(target, scope)`, `search_nb(pattern, path, ..., use_regex=True)` (`rgapi.nbrg` when installed; `use_regex=False` literal).
 - Create and edit: `create_nb` and `edit_nb` for atomic cell/metadata ops (targeted ops take `cell_id`); prefer `exhash` for line-level edits using emitted `lnhash` addresses.
+- Tidy: `tidy_nb(path, dry_run=True)` and `tidy_nbs(path)` split overloaded exported cells, headings, mixed imports, and optional `@patch` classes (`extract_patch=True`) with AST equivalence checks; `narrative_plan(path)` lists `long-implementation-run` cuts, `after-prose`/`#| hide` quick wins, and `tests/` seeds; `narrative_skip_list(root)` emits `nb-narrative-skip` paths.
 - Execute: `exec_nb` and `exec_nbs(..., only_dirty=True)` resolve the nearest project `.venv` (in-process `CaptureShell` when matching `sys.executable`, isolated subprocess otherwise), honor Fastship `eval`/`skip-execution`, save outputs and `executed_hash`, and optionally attach a `tracefunc` line trace (`trace_on_error=True`).
 - Review and ship: `review_nb(path, since="HEAD")` checks structure, state, narrative, architecture (single-notebook, project-wide, `[tool.nbskill]` `ignore`/`skip_paths`/`layers`/`forbidden_imports`), and deduplicated `chkstyle`; read `.ok` and `.summary()` (`since=` moves unchanged legacy findings to `.suppressed`); `strict=True` raises `RuntimeError` on any finding (CI/assertions only). Check `diff_nb` and `notebook_state`, then `ship-export` and `ship-test`.
 
@@ -55,11 +56,12 @@ res_run
 
 __all__ = ['create_nb', 'py_to_nb', 'edit_nb', 'exec_nb', 'exec_nbs', 'nb_arch', 'impact', 'trace_path', 'nb_map',
            'generated_owner', 'chapter_context', 'symbol_context', 'search_nb', 'review_nb', 'diff_nb',
-           'notebook_state', 'cell_semantics']
+           'notebook_state', 'cell_semantics', 'tidy_nb', 'tidy_nbs', 'narrative_plan', 'narrative_skip_list']
 
 from .context import cell_semantics, chapter_context, nb_map, search_nb, symbol_context
 from .core import generated_owner
 from .graph import impact, nb_arch, trace_path
 from .review import review_nb
 from .state import diff_nb, notebook_state
+from .tidy import narrative_plan, narrative_skip_list, tidy_nb, tidy_nbs
 from .work import create_nb, edit_nb, exec_nb, exec_nbs, py_to_nb

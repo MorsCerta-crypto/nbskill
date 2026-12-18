@@ -196,9 +196,11 @@ def _extract_patch_class(cell, path: str) -> tuple:
 
 # %% #5d8a38d7
 def _ensure_patch_import(nb):
-    if any(imp.alias == "patch" for c in nb.cells if is_exported(c) for imp in cell_imports(c)): return
-    pos = next((i + 1 for i, c in enumerate(nb.cells) if is_exported(c) and cell_imports(c)),
-        next((i + 1 for i, c in enumerate(nb.cells) if "default_exp" in cell_directives(c)), 0))
+    first_patch = next((i for i, c in enumerate(nb.cells) if is_exported(c) and any(d.kind == "patch" for d in cell_defs(c))), len(nb.cells))
+    before = nb.cells[:first_patch]
+    if any(imp.alias == "patch" for c in before if is_exported(c) for imp in cell_imports(c)): return
+    pos = next((i + 1 for i, c in enumerate(before) if is_exported(c) and cell_imports(c)),
+        next((i + 1 for i, c in enumerate(before) if "default_exp" in cell_directives(c)), 0))
     nb.cells.insert(pos, mk_cell("from fastcore.basics import patch", metadata={"nbdev": {"export": "true"}}))
 
 def _patch_pass(nb, path: str, actions: list[str]) -> list:

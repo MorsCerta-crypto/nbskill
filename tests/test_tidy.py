@@ -123,6 +123,15 @@ FROM {self.v}
     q_res, f_res = s_ns["Compact"]("tbl").sql_query(5)
     assert q_res == "SELECT *\nFROM items\n    WHERE active = 1" and f_res == "SELECT *\nFROM tbl\n    LIMIT 5"
 
+    p_late = tmp_path / "03_late_patch.ipynb"
+    write_nb(new_nb([mk_cell("#| default_exp latecls"),
+        mk_cell("#| export\ndef _local():\n    from fastcore.basics import patch\n    return patch"),
+        mk_cell(f"#| export\nclass Late:\n    def __init__(self, v): self.v = v\n{short_meths}"),
+        mk_cell("#| export\nfrom fastcore.basics import patch")]), p_late)
+    l_res = nbs.tidy_nb(p_late, extract_patch=True, dry_run=False)
+    l_out = read_nb(p_late)
+    assert l_res.changed and _exec_exported(l_out)["Late"](1).m0(2) == 2
+
 
 def test_narrative_plan_batch_and_nested_skip_list(tmp_path):
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'demo'\n", encoding="utf-8")

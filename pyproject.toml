@@ -51,6 +51,7 @@ workflow = "native"
 [tool.fastship]
 branch = "main"
 release = "tag"
+exec-all = true
 allowed-metadata-keys = ["nbskill"]
 allowed-cell-metadata-keys = ["nbskill"]
 math = "dollars"

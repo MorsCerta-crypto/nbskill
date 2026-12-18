@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastcore.nbio import read_nb
 
-from .core import (_delegates_target, _patch_receiver, cell_defs, cell_export_kind, cell_export_module, cell_imports,
+from .core import (_delegates_target, _md_table, _patch_receiver, cell_defs, cell_export_kind, cell_export_module, cell_imports,
     cell_source, chapters, handwritten_py_paths, is_exported, notebook_default_exp, notebook_export_targets, notebook_paths,
     package_name, parse_cell_ast, project_root, track_usage)
 
@@ -86,6 +86,7 @@ class Community:
 
 # %% #490b6bf7
 def _mermaid_id(raw: str) -> str: return "n_" + re.sub(r"[^A-Za-z0-9_]", "_", raw)
+def _mermaid_lbl(s) -> str: return str(s).replace('"', "'")
 
 @dataclass
 class ProjectGraph:
@@ -154,7 +155,10 @@ def _graph_to_mermaid(g: ProjectGraph, level: str = "module", *, include_tests: 
         lines.append(f"    {_mermaid_id(e.src)} --> {_mermaid_id(e.dst)}")
     return "\n".join(lines)
 
+def _graph_repr_md(g: ProjectGraph) -> str: return f"```mermaid\n{g.to_mermaid()}\n```"
+
 ProjectGraph.to_dict, ProjectGraph.to_json, ProjectGraph.to_mermaid = _graph_to_dict, _graph_to_json, _graph_to_mermaid
+ProjectGraph._repr_markdown_ = _graph_repr_md
 
 # %% #3346ff5c
 _GRAPH_CACHE = {}  # chkstyle: ignore - Scope and path classification share the following lesson.
@@ -633,6 +637,7 @@ class ArchReport:
     communities: list[Community]
     unexported: list[str]
     surprising: list
+    mermaid: str = ""
 
     def __str__(self) -> str:
         c = self.counts
@@ -656,7 +661,16 @@ class ArchReport:
         if self.surprising: lines += [f"\nSurprising Connections ({len(self.surprising)}):", *(f"  - {a} -> {b}: {r}" for a, b, r in self.surprising[:10])]
         return "\n".join(lines)
 
-    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+    def _repr_markdown_(self) -> str:
+        c = self.counts
+        out = [f"**Architecture** `{self.package or Path(self.root).name}` — {c['library']} library nbs, {c['unexported']} unexported, {c['handwritten']} handwritten `.py`, {c['tests']} tests · {c['symbols']} symbols, {c['edges']} edges"]
+        if self.hubs:
+            rows = [(f"`{m.id}`", f"L{m.layer}", m.in_degree, m.out_degree, m.title) for m in self.hubs]
+            out.append(_md_table(["Module", "Layer", "In", "Out", "Title"], rows))
+        if self.surprising:
+            out.append("**Surprising connections:**\n" + "\n".join(f"- `{a}` -> `{b}`: {r}" for a, b, r in self.surprising[:10]))
+        if self.mermaid: out.append(f"```mermaid\n{self.mermaid}\n```")
+        return "\n\n".join(out)
 
 # %% #41b17412
 @track_usage
@@ -679,7 +693,7 @@ def nb_arch(
     nb_lib = [m for m in lib_mods if m.role == "library"]
     for m in sorted(nb_lib or lib_mods, key=lambda m: (m.layer, -m.in_degree, m.id)): layers[m.layer].append(m.id)
     unexp = sorted(m.id for m in mods if m.role == "unexported_nb")
-    return ArchReport(g.root, g.package, counts, dict(layers), hubs, entry, g.communities, unexp, g.surprising)
+    return ArchReport(g.root, g.package, counts, dict(layers), hubs, entry, g.communities, unexp, g.surprising, g.to_mermaid())
 
 # %% #23faed4e
 @dataclass  # chkstyle: ignore - Keep the impact result records and their renderer together before traversal.
@@ -720,7 +734,23 @@ class ImpactReport:
         if self.suggested_commands: lines += ["\nMinimal verification commands:", *(f"  $ {cmd}" for cmd in self.suggested_commands)]
         return "\n".join(lines)
 
-    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+    def to_mermaid(self, max_nodes: int = 20) -> str:
+        "Render the transitive blast radius as a Mermaid flowchart."
+        root_id = _mermaid_id("seed_" + self.query)
+        lines, seen = ["flowchart RL", f'    {root_id}["{_mermaid_lbl(self.query)}"]'], set()
+        for h in self.hits[:max_nodes]:
+            nid = _mermaid_id(f"{h.path}_{h.target}")
+            if nid in seen: continue
+            seen.add(nid)
+            tag = f"{h.target} ({Path(h.path).name})" if h.target != h.path else Path(h.path).name
+            lines += [f'    {nid}["{_mermaid_lbl(tag)}"]', f"    {nid} -->|{h.via} h{h.hop}| {root_id}"]
+        return "\n".join(lines)
+
+    def _repr_markdown_(self) -> str:
+        out = [f"**Impact of** `{self.query}` — {len(self.hits)} dependent(s), {len(self.notebooks)} notebook(s), {len(self.test_files)} test file(s)"]
+        if self.hits: out.append(f"```mermaid\n{self.to_mermaid()}\n```")
+        if self.suggested_commands: out.append("```sh\n" + "\n".join(self.suggested_commands) + "\n```")
+        return "\n\n".join(out)
 
 # %% #2b244dce
 def _impact_hit(g, edge, hop):
@@ -811,8 +841,25 @@ class PathTrace:
             lines.append(f"  {i}. {e.src} --[{e.kind}/{e.confidence}]--> {e.dst}{loc}")
         return "\n".join(lines)
 
-    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+    def to_mermaid(self) -> str:
+        "Render the shortest dependency or call path as a Mermaid flowchart."
+        def _short(s): return f"{s.split('::', 1)[1]} ({Path(s.split('::', 1)[0]).name})" if "::" in s else Path(s).name
+        if not self.edges: return f'flowchart LR\n    {_mermaid_id(self.src)}["{_mermaid_lbl(self.src)}"] -.->|no path| {_mermaid_id(self.dst)}["{_mermaid_lbl(self.dst)}"]'
+        lines, seen = ["flowchart LR"], set()
+        for e in self.edges:
+            for raw in (e.src, e.dst):
+                nid = _mermaid_id(raw)
+                if nid not in seen:
+                    seen.add(nid)
+                    lines.append(f'    {nid}["{_mermaid_lbl(_short(raw))}"]')
+            lines.append(f"    {_mermaid_id(e.src)} -->|{e.kind}| {_mermaid_id(e.dst)}")
+        return "\n".join(lines)
 
+    def _repr_markdown_(self) -> str:
+        if not self.edges: return f"No path from `{self.src}` to `{self.dst}`."
+        return f"**Path** `{self.src}` -> `{self.dst}` ({len(self.edges)} hop(s))\n\n```mermaid\n{self.to_mermaid()}\n```"
+
+# %% #fb462500
 @track_usage
 def trace_path(
     src: str,  # Starting notebook, module, or symbol

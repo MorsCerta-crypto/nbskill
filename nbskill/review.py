@@ -15,7 +15,7 @@ from fastcore.nbio import fm_default_eval, nb_frontmatter, read_nb
 from fastcore.tools import lnhash
 
 from .context import cell_semantics
-from .core import (cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
+from .core import (_md_table, cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
     notebook_default_exp, notebook_export_targets, notebook_paths, parse_cell_ast, project_root, track_usage)
 from .graph import ProjectGraph, nb_graph
@@ -96,7 +96,13 @@ class ReviewReport:
         if not self.diagnostics: return header + "\nClean."
         return "\n".join([header, *(str(d) for d in self.diagnostics)])
 
-    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+    def _repr_markdown_(self) -> str:
+        c = self.counts
+        scope = f" (since `{self.since}`)" if self.since else ""
+        head = f"**Review** `{Path(self.path).name}`{scope} — {c['total']} finding(s) (`errors={c['error']}`, `warnings={c['warning']}`)"
+        if not self.diagnostics: return head + " · Clean."
+        rows = [(d.severity, d.category, f"`{d.code}`", f"`{d.path}#{d.cell_id}`" if d.cell_id else f"`{d.path}`", d.message) for d in self.diagnostics[:30]]
+        return head + "\n\n" + _md_table(["Severity", "Category", "Rule", "Location", "Message"], rows)
 
 # %% #4cccb18d
 def _cell_lnhash(cell, lineno: int = 0) -> str:

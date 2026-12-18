@@ -2,6 +2,8 @@
 
 `nbskill` is a central Python library and Pyskill for working with Jupyter and Fastship notebooks: converting Python files into structured notebooks, creating and editing cells atomically, executing notebooks with saved and immediately visible outputs, exploring project architecture, and running honest structural and style reviews.
 
+Browse the [live documentation](https://MorsCerta-crypto.github.io/nbskill/) for interactive Mermaid architecture diagrams and rendered notebook lessons.
+
 Notebooks shine as a tool for human understanding when each chapter pairs concise explanations with clean code, visible examples, and direct assertions. `nbskill` gives AI coding agents one coherent workbench for the entire notebook lifecycle—from `py_to_nb` and `create_nb` through `edit_nb`, `exec_nb`, `chapter_context`, `symbol_context`, `diff_nb`, and `review_nb`.
 
 Install `nbskill` from its GitHub release tag in the agent's Python environment:

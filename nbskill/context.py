@@ -15,7 +15,7 @@ from pathlib import Path
 from fastcore.nbio import read_nb
 from fastcore.tools import lnhash
 
-from .core import (_has_assertion, cell_defs, cell_directives, cell_source, chapters, directive_enabled,
+from .core import (_has_assertion, _md_table, cell_defs, cell_directives, cell_source, chapters, directive_enabled,
     exported_py_path, heading_info, is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, source_hash, strip_directives, track_usage)
 from .graph import nb_graph
 from .state import cell_dependencies, notebook_state
@@ -212,7 +212,11 @@ class ProjectMap:
             lines.append(f"\n(Tip: {len(self.notebooks)} notebooks — call `nb_map({self.root!r}, brief=True)` or `nb_arch({self.root!r})` for a compact overview.)")
         return "\n".join(lines) or f"No notebooks under {self.root}"
 
-    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+    def _repr_markdown_(self) -> str:
+        if not self.notebooks: return f"No notebooks under `{self.root}`."
+        rows = [(f"`{nb.path}`", nb.title, len(nb.chapters), sum(len(ch.defs) for ch in nb.chapters),
+            f"{nb.hidden_pct}%", f"`{nb.exported_py}`" if nb.exported_py else "—") for nb in self.notebooks]
+        return _md_table(["Notebook", "Title", "Chapters", "Symbols", "Hidden", "Export"], rows)
 
 # %% #743d064a
 def _title_and_subtitle(nb) -> tuple[str, str]:

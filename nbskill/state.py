@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastcore.nbio import dict2nb, does_cell_eval, fm_default_eval, nb_frontmatter, read_nb
 
-from .core import cell_source, chapters, clean_python_source, project_root, source_hash, track_usage
+from .core import _md_table, cell_source, chapters, clean_python_source, project_root, source_hash, track_usage
 
 # %% #a768b5f5
 @dataclass
@@ -58,7 +58,10 @@ class NotebookState:
                 lines.append(f"- {c.cell_id}: {c.state}{via}")
         return "\n".join(lines)
 
-    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+    def _repr_markdown_(self) -> str:
+        head = f"**State** `{Path(self.path).name}` — " + (", ".join(f"`{k}={v}`" for k, v in self.counts.items() if v) or "no code cells")
+        return head if not self.cells else head + "\n\n" + _md_table(["Cell", "State", "Stale from"],
+            [(f"`{c.cell_id}`", c.state, ", ".join(f"`{s}`" for s in c.stale_from) or "—") for c in self.cells])
 
 # %% #481d4e7a
 _DYNAMIC_CALLS = frozenset({"eval", "exec", "globals", "locals", "vars", "setattr", "delattr"})

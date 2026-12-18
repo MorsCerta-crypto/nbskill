@@ -279,6 +279,13 @@ def _has_assertion(tree: ast.Module) -> bool:
 
 
 
+# %% #30a2d57e
+def _md_table(headers, rows) -> str:
+    "Format `headers` and `rows` as a pipe-escaped GitHub-flavored Markdown table."
+    def _esc(v): return str(v).replace("|", r"\|").replace("\n", " ")
+    head = ["| " + " | ".join(headers) + " |", "| " + " | ".join("---" for _ in headers) + " |"]
+    return "\n".join(head + ["| " + " | ".join(_esc(c) for c in r) + " |" for r in rows])
+
 # %% #24e73de9
 _USAGE_ACTIVE = ContextVar("nbskill_usage_active", default=False)
 

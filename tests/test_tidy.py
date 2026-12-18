@@ -125,12 +125,15 @@ FROM {self.v}
 
     p_late = tmp_path / "03_late_patch.ipynb"
     write_nb(new_nb([mk_cell("#| default_exp latecls"),
-        mk_cell("#| export\ndef _local():\n    from fastcore.basics import patch\n    return patch"),
-        mk_cell(f"#| export\nclass Late:\n    def __init__(self, v): self.v = v\n{short_meths}"),
+        mk_cell("#| export\nCONST = 7\ndef ping(x): return x + 10\ndef _local():\n    from fastcore.basics import patch\n    return patch"),
+        mk_cell(f"#| export\nclass Late:\n    def __init__(self, v): self.v = v\n    def ping(self, x): return ping(x)\n    def CONST(self): return CONST\n{short_meths}"),
         mk_cell("#| export\nfrom fastcore.basics import patch")]), p_late)
     l_res = nbs.tidy_nb(p_late, extract_patch=True, dry_run=False)
     l_out = read_nb(p_late)
-    assert l_res.changed and _exec_exported(l_out)["Late"](1).m0(2) == 2
+    late_cls_c = next(c for c in l_out.cells if "class Late:" in c.source)
+    assert "def ping(" in late_cls_c.source and "def CONST(" in late_cls_c.source
+    l_ns = _exec_exported(l_out)
+    assert l_res.changed and (l_ns["Late"](1).m0(2), l_ns["Late"](1).ping(2), l_ns["Late"](1).CONST()) == (2, 12, 7)
 
 
 def test_narrative_plan_batch_and_nested_skip_list(tmp_path):

@@ -152,11 +152,11 @@ def _split_exported_cell(cell, path: str) -> list:
 _KEEP_METHODS = frozenset({"__init__", "__post_init__", "__new__", "__init_subclass__", "__set_name__"})
 
 def _is_extractable_method(node, guarded: set[str]) -> tuple:
-    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.name in _KEEP_METHODS: return False, False
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.name in _KEEP_METHODS or node.name in guarded: return False, False
     if not node.args.args or node.args.args[0].annotation is not None or any(isinstance(s, ast.ClassDef) for s in ast.walk(node)): return False, False
     decs = node.decorator_list
     if not decs: return True, False
-    return (True, True) if len(decs) == 1 and isinstance(decs[0], ast.Name) and decs[0].id == "property" and node.name not in guarded else (False, False)
+    return (True, True) if len(decs) == 1 and isinstance(decs[0], ast.Name) and decs[0].id == "property" else (False, False)
 
 # %% #cafb62b2
 def _rewrite_method_for_patch(code_lines: list[str], node, cls_name: str, as_prop: bool) -> str:
@@ -175,7 +175,7 @@ def _rewrite_method_for_patch(code_lines: list[str], node, cls_name: str, as_pro
     return src
 
 # %% #f64e134c
-def _extract_patch_class(cell, path: str) -> tuple:
+def _extract_patch_class(cell, path: str, reserved: set[str] | None = None) -> tuple:
     src = cell_source(cell)
     if not is_exported(cell) or chk_core._skip_cell(src, src.splitlines()): return [cell], []
     dirs, code_lines, tree = _parse_code_body(cell)
@@ -183,7 +183,7 @@ def _extract_patch_class(cell, path: str) -> tuple:
     if chk_core._code_cell(cell, path)[0]["n"] <= chk_core.MAX_EXPORT_CELL_LINES and chk_core._statement_score(tree) <= chk_core.MAX_IMPLEMENTATION_SCORE:
         return [cell], []
     cls = tree.body[0]
-    guarded = {d.value.id for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    guarded = (reserved or set()) | {d.value.id for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         for d in n.decorator_list if isinstance(d, ast.Attribute) and d.attr in ("setter", "deleter") and isinstance(d.value, ast.Name)}
     extracts = [(n, ap) for n in cls.body for ok, ap in [_is_extractable_method(n, guarded)] if ok]
     if not extracts: return [cell], []
@@ -193,6 +193,17 @@ def _extract_patch_class(cell, path: str) -> tuple:
     ast.parse(cls_src)
     patches = [_make_split_cell(cell, _rewrite_method_for_patch(code_lines, n, cls.name, ap), dirs, first=False) for n, ap in extracts]
     return [_make_split_cell(cell, cls_src, dirs, first=True)] + patches, [(cls.name, n.name) for n, _ in extracts]
+
+# %% #bdc87674
+def _exported_top_names(nb) -> set[str]:
+    names = {d.name for c in nb.cells if is_exported(c) for d in cell_defs(c)}
+    names |= {imp.alias for c in nb.cells if is_exported(c) for imp in cell_imports(c) if not imp.is_star}
+    for c in nb.cells:
+        if not is_exported(c) or (t := parse_cell_ast(c)[0]) is None: continue
+        for n in t.body:
+            if isinstance(n, ast.Assign): names.update(a.id for tgt in n.targets for a in ast.walk(tgt) if isinstance(a, ast.Name))
+            elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name): names.add(n.target.id)
+    return names
 
 # %% #5d8a38d7
 def _ensure_patch_import(nb):
@@ -204,7 +215,8 @@ def _ensure_patch_import(nb):
     nb.cells.insert(pos, mk_cell("from fastcore.basics import patch", metadata={"nbdev": {"export": "true"}}))
 
 def _patch_pass(nb, path: str, actions: list[str]) -> list:
-    pairs = [_extract_patch_class(c, path) for c in nb.cells]
+    reserved = _exported_top_names(nb)
+    pairs = [_extract_patch_class(c, path, reserved) for c in nb.cells]
     extracted = [x for _, ex in pairs for x in ex]
     if not extracted: return []
     nb.cells = [cell for parts, _ in pairs for cell in parts]

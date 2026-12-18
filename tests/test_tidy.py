@@ -106,9 +106,22 @@ class Box(Base):
 
     p_short = tmp_path / "02_short_cls.ipynb"
     short_meths = "\n".join(f"    def m{i}(self, x):\n        y = x + {i}\n        return y" for i in range(6))
-    write_nb(new_nb([mk_cell("#| default_exp shortcls"), mk_cell(f"#| export\nclass Compact:\n    def __init__(self, v): self.v = v\n{short_meths}")]), p_short)
+    sql_meth = r'''    def sql_query(self, limit):
+        q = """SELECT *
+FROM items
+    WHERE active = 1"""
+        f = f"""SELECT *
+FROM {self.v}
+    LIMIT {limit}"""
+        return q, f'''
+    write_nb(new_nb([mk_cell("#| default_exp shortcls"),
+        mk_cell(f"#| export\nclass Compact:\n    def __init__(self, v): self.v = v\n{short_meths}\n{sql_meth}")]), p_short)
     s_res = nbs.tidy_nb(p_short, extract_patch=True, dry_run=False)
-    assert s_res.changed and "extract-patch" in s_res.actions and sum("@patch" in c.source for c in read_nb(p_short).cells) == 6
+    s_out = read_nb(p_short)
+    assert s_res.changed and "extract-patch" in s_res.actions and sum("@patch" in c.source for c in s_out.cells) == 7
+    s_ns = _exec_exported(s_out)
+    q_res, f_res = s_ns["Compact"]("tbl").sql_query(5)
+    assert q_res == "SELECT *\nFROM items\n    WHERE active = 1" and f_res == "SELECT *\nFROM tbl\n    LIMIT 5"
 
 
 def test_narrative_plan_batch_and_nested_skip_list(tmp_path):

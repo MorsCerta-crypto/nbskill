@@ -7,7 +7,7 @@ __all__ = ['ImplRun', 'QuickWin', 'TestSeed', 'TidyResult', 'BatchTidyResult', '
            'narrative_plan', 'narrative_skip_list']
 
 # %% #90c301d1
-import ast, copy, difflib, re, textwrap
+import ast, copy, difflib, re
 from collections import namedtuple
 from dataclasses import dataclass, field
 from itertools import groupby
@@ -160,13 +160,17 @@ def _is_extractable_method(node, guarded: set[str]) -> tuple:
 
 # %% #cafb62b2
 def _rewrite_method_for_patch(code_lines: list[str], node, cls_name: str, as_prop: bool) -> str:
-    a0 = node.args.args[0]
+    a0, pad = node.args.args[0], " " * node.col_offset
     edits = [(a0.lineno - 1, a0.col_offset, a0.end_lineno - 1, a0.end_col_offset, f"{a0.arg}: {cls_name}")]
     edits += [(s.lineno - 1, s.col_offset, s.end_lineno - 1, s.end_col_offset, f"super({cls_name}, {a0.arg})")
         for s in ast.walk(node) if isinstance(s, ast.Call) and isinstance(s.func, ast.Name) and s.func.id == "super" and not s.args and not s.keywords]
+    str_cont = {ln for s in ast.walk(node) if ((isinstance(s, ast.Constant) and isinstance(s.value, (str, bytes))) or isinstance(s, ast.JoinedStr))
+        and s.end_lineno > s.lineno for ln in range(s.lineno + 1, s.end_lineno + 1)}
     out = list(code_lines)
     for l1, c1, l2, c2, repl in sorted(edits, reverse=True): out[l1:l2 + 1] = [out[l1][:c1] + repl + out[l2][c2:]]
-    src = f"{'@patch(as_prop=True)' if as_prop else '@patch'}\n" + textwrap.dedent("\n".join(out[node.lineno - 1:node.end_lineno])).strip("\n")
+    body = [out[ln - 1][node.col_offset:] if pad and ln not in str_cont and out[ln - 1].startswith(pad) else out[ln - 1]
+        for ln in range(node.lineno, node.end_lineno + 1)]
+    src = f"{'@patch(as_prop=True)' if as_prop else '@patch'}\n" + "\n".join(body).strip("\n")
     ast.parse(src)
     return src
 

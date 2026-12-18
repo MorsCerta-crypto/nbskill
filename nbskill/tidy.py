@@ -101,10 +101,13 @@ def _split_heading_cell(cell) -> list:
     src = cell_source(cell)
     if _DIR_RE.match(src.lstrip()) or not (h := heading_info(cell)): return [cell]
     lines = src.splitlines()
-    non_empty = [ln.strip() for ln in lines if ln.strip()]
-    if len(non_empty) <= 1 or (h[0] == 1 and all(ln.startswith(">") for ln in non_empty[1:])): return [cell]
     k = next(i for i, ln in enumerate(lines) if ln.strip())
-    return [_make_split_cell(cell, lines[k].strip(), [], first=True, cell_type="markdown")] + _split_heading_cell(mk_cell("\n".join(lines[k + 1:]).strip(), "markdown"))
+    end = k + 1
+    if h[0] == 1:
+        while end < len(lines) and (not lines[end].strip() or lines[end].lstrip().startswith(">")): end += 1
+    head, tail = "\n".join(lines[k:end]).strip(), "\n".join(lines[end:]).strip()
+    if not tail: return [cell]
+    return [_make_split_cell(cell, head, [], first=True, cell_type="markdown")] + _split_heading_cell(mk_cell(tail, "markdown"))
 
 # %% #4a63f6a5
 def _split_mixed_import_cell(cell) -> list:
@@ -170,10 +173,11 @@ def _rewrite_method_for_patch(code_lines: list[str], node, cls_name: str, as_pro
 # %% #f64e134c
 def _extract_patch_class(cell, path: str) -> tuple:
     src = cell_source(cell)
-    if not is_exported(cell) or chk_core._skip_cell(src, src.splitlines()) or chk_core._code_cell(cell, path)[0]["n"] <= chk_core.MAX_EXPORT_CELL_LINES:
-        return [cell], []
+    if not is_exported(cell) or chk_core._skip_cell(src, src.splitlines()): return [cell], []
     dirs, code_lines, tree = _parse_code_body(cell)
     if tree is None or len(tree.body) != 1 or not isinstance(tree.body[0], ast.ClassDef): return [cell], []
+    if chk_core._code_cell(cell, path)[0]["n"] <= chk_core.MAX_EXPORT_CELL_LINES and chk_core._statement_score(tree) <= chk_core.MAX_IMPLEMENTATION_SCORE:
+        return [cell], []
     cls = tree.body[0]
     guarded = {d.value.id for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         for d in n.decorator_list if isinstance(d, ast.Attribute) and d.attr in ("setter", "deleter") and isinstance(d.value, ast.Name)}

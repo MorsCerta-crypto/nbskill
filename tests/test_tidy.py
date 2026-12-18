@@ -26,7 +26,7 @@ def f3(x): return _h2(x)
 def f4(x): return B + x"""
     exp_cell = mk_cell(exp_src)
     exp_cell.metadata["nbdev"] = {"default_exp": "demo", "export": "true"}
-    nb = new_nb([mk_cell("# Title\n> Subtitle.", "markdown"), mk_cell("## Section\nBody prose.", "markdown"), exp_cell])
+    nb = new_nb([mk_cell("# Title\n\n> Subtitle.\n\nIntro prose.", "markdown"), mk_cell("## Section\nBody prose.", "markdown"), exp_cell])
     write_nb(nb, p)
     raw_before = p.read_text(encoding="utf-8")
 
@@ -38,8 +38,7 @@ def f4(x): return B + x"""
     applied = nbs.tidy_nb(p, dry_run=False)
     assert applied.changed and not applied.dry_run
     out = read_nb(p)
-    assert out.cells[0].source == "# Title\n> Subtitle."
-    assert [c.source for c in out.cells[1:3]] == ["## Section", "Body prose."]
+    assert [c.source for c in out.cells[:4]] == ["# Title\n\n> Subtitle.", "Intro prose.", "## Section", "Body prose."]
     exported = [c for c in out.cells if c.cell_type == "code" and "export" in c.directives]
     assert exported[0].source == "import os\nimport math"
     assert exported[0].metadata.get("nbdev", {}).get("default_exp") == "demo"
@@ -104,6 +103,12 @@ class Box(Base):
     b = ns["Box"].zero()
     b.guarded = 5
     assert (b.kind(), b.doubled, b.label(), b.bump(2), b.make_inner()) == ("box", 10, "base:5", 7, "base!")
+
+    p_short = tmp_path / "02_short_cls.ipynb"
+    short_meths = "\n".join(f"    def m{i}(self, x):\n        y = x + {i}\n        return y" for i in range(6))
+    write_nb(new_nb([mk_cell("#| default_exp shortcls"), mk_cell(f"#| export\nclass Compact:\n    def __init__(self, v): self.v = v\n{short_meths}")]), p_short)
+    s_res = nbs.tidy_nb(p_short, extract_patch=True, dry_run=False)
+    assert s_res.changed and "extract-patch" in s_res.actions and sum("@patch" in c.source for c in read_nb(p_short).cells) == 6
 
 
 def test_narrative_plan_batch_and_nested_skip_list(tmp_path):

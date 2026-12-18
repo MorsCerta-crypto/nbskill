@@ -42,7 +42,7 @@ assert project_map.notebooks and arch.counts["library"] and report.ok
 arch
 ```
 
-**Architecture** `nbskill` — 8 library nbs, 1 unexported, 2 handwritten `.py`, 2 tests · 353 symbols, 1181 edges
+**Architecture** `nbskill` — 8 library nbs, 1 unexported, 2 handwritten `.py`, 2 tests · 353 symbols, 1182 edges
 
 | Module | Layer | In | Out | Title |
 |--- |--- |--- |--- |--- |
@@ -119,7 +119,7 @@ flowchart LR
 | `diff_nb(path, ref_a="HEAD")` | Cell-level diff with semantic metadata across code and Markdown without JSON or output noise |
 | `notebook_state(path)` | Clean, dirty, stale, error, and unknown execution state per cell |
 | `tidy_nb(path, dry_run=True)` | Mechanically split overloaded defs, headings, imports, and optional `@patch` classes |
-| `tidy_nbs(path=".", dry_run=True)` | Run `tidy_nb` across a directory or list of notebooks |
+| `tidy_nbs(path=".", dry_run=True)` | Run [`tidy_nb`](https://MorsCerta-crypto.github.io/nbskill/tidy.html#tidy_nb) across a directory or list of notebooks |
 | `narrative_plan(path)` | List `long-implementation-run` cuts, `after-prose` and hidden-test quick wins, and `tests/` seeds |
 | `narrative_skip_list(root=".")` | Return sorted relative notebook paths still triggering `chkstyle` narrative rules |
 

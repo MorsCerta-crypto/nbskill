@@ -114,8 +114,9 @@ def _split_mixed_import_cell(cell) -> list:
     if tree is None or len(tree.body) < 2: return [cell]
     chunks = _stmt_chunks(code_lines, tree.body)
     if len(chunks) < 2 or any(any(_is_import_stmt(n) for n in ns) and not all(_is_import_stmt(n) for n in ns) for ns, _ in chunks): return [cell]
-    runs = [[raw for _, raw in grp] for _, grp in groupby(chunks, key=lambda it: all(_is_import_stmt(n) for n in it[0]))]
-    return [_make_split_cell(cell, "\n\n".join(raws), dirs, first=(i == 0)) for i, raws in enumerate(runs)] if len(runs) > 1 else [cell]
+    runs = [(is_imp, [raw for _, raw in grp]) for is_imp, grp in groupby(chunks, key=lambda it: all(_is_import_stmt(n) for n in it[0]))]
+    if len(runs) <= 1: return [cell]
+    return [_make_split_cell(cell, ("\n" if is_imp else "\n\n").join(raws), dirs, first=(i == 0)) for i, (is_imp, raws) in enumerate(runs)]
 
 # %% #4024845e
 def _group_exported_chunks(chunks: list) -> list[str]:
@@ -139,7 +140,8 @@ def _split_exported_cell(cell, path: str) -> list:
     dirs, code_lines, tree = _parse_code_body(cell)
     if tree is None or len(tree.body) < 2: return [cell]
     weight = sum(chk_core._def_weight(n) for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
-    if weight <= chk_core.MAX_CELL_DEFS and chk_core._code_cell(cell, path)[0]["n"] <= chk_core.MAX_EXPORT_CELL_LINES: return [cell]
+    over_score = chk_core._statement_score(tree) > chk_core.MAX_IMPLEMENTATION_SCORE
+    if weight <= chk_core.MAX_CELL_DEFS and chk_core._code_cell(cell, path)[0]["n"] <= chk_core.MAX_EXPORT_CELL_LINES and not over_score: return [cell]
     groups = _group_exported_chunks(_stmt_chunks(code_lines, tree.body))
     return [_make_split_cell(cell, grp, dirs, first=(i == 0)) for i, grp in enumerate(groups)] if len(groups) > 1 else [cell]
 

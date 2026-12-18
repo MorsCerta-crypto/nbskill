@@ -14,12 +14,13 @@ def _exec_exported(nb):
 
 def test_tidy_splits_structure_and_preserves_export_ast_and_metadata(tmp_path):
     p = tmp_path / "00_demo.ipynb"
-    exp_src = r"""import math
+    exp_src = r"""import os
+import math
 A = 1; B = 2
 def _h1(x): return x + 1
 def _h2(x): return x + 2
 # keep comment
-def f1(x): return math.floor(x + A)
+def f1(x): return math.floor(x + A) if os.name else A
 def f2(x): return _h1(x)
 def f3(x): return _h2(x)
 def f4(x): return B + x"""
@@ -40,12 +41,19 @@ def f4(x): return B + x"""
     assert out.cells[0].source == "# Title\n> Subtitle."
     assert [c.source for c in out.cells[1:3]] == ["## Section", "Body prose."]
     exported = [c for c in out.cells if c.cell_type == "code" and "export" in c.directives]
+    assert exported[0].source == "import os\nimport math"
     assert exported[0].metadata.get("nbdev", {}).get("default_exp") == "demo"
     assert all("default_exp" not in c.metadata.get("nbdev", {}) for c in exported[1:])
     assert any("A = 1; B = 2" in c.source for c in exported)
     assert any("def _h1" in c.source and "def _h2" in c.source for c in exported)
     assert any("# keep comment\ndef f1" in c.source for c in exported)
     assert ast.dump(ast.parse("\n\n".join(c.source for c in exported))) == ast.dump(ast.parse(exp_cell.source))
+
+    hi_score = tmp_path / "01_score.ipynb"
+    two_defs = "\n".join(f"def g{i}(x):\n" + "\n".join(f"    v{k} = x + {k}" for k in range(10)) + "\n    return v9" for i in range(2))
+    write_nb(new_nb([mk_cell("#| default_exp sc"), mk_cell(f"#| export\n{two_defs}")]), hi_score)
+    sc_res = nbs.tidy_nb(hi_score, dry_run=False)
+    assert sc_res.changed and "split-defs" in sc_res.actions and len(read_nb(hi_score).cells) == 3
 
 
 def test_tidy_extracts_patch_class_preserving_runtime_behavior(tmp_path):

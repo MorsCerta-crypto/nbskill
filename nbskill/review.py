@@ -13,20 +13,21 @@ from pathlib import Path
 
 from fastcore.nbio import fm_default_eval, nb_frontmatter, read_nb
 from fastcore.tools import lnhash
+from fastship.diff import changed_cells
 
 from .context import cell_semantics
 from .core import (_md_table, cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
     notebook_default_exp, notebook_export_targets, notebook_paths, parse_cell_ast, project_root, track_usage)
 from .graph import ProjectGraph, nb_graph
-from .state import cell_dependencies, diff_nb
+from .state import cell_dependencies
 
 # %% #6904c6a0
 @dataclass(frozen=True)  # chkstyle: ignore - The diagnostic schema and report display form one reading unit.
 class Diagnostic:
     "One actionable notebook finding with stable cell identity and reader-facing hint."
     code: str
-    category: str  # 'structure', 'state', 'narrative', 'architecture', or 'style'
+    category: str  # 'structure', 'state', 'narrative', 'architecture', 'style', or 'type'
     severity: str  # 'error' or 'warning'
     path: str
     message: str
@@ -66,7 +67,7 @@ class ReviewReport:
 
     @property
     def counts(self) -> dict[str, int]:
-        out = dict(total=len(self.diagnostics), error=0, warning=0, structure=0, state=0, narrative=0, architecture=0, style=0)
+        out = dict(total=len(self.diagnostics), error=0, warning=0, structure=0, state=0, narrative=0, architecture=0, style=0, type=0)
         for d in self.diagnostics:
             if d.severity in out: out[d.severity] += 1
             if d.category in out: out[d.category] += 1
@@ -76,7 +77,7 @@ class ReviewReport:
         "Return a compact triage summary grouped by severity, category, rule, and file."
         c = self.counts
         scope = f" (since {self.since})" if self.since else ""
-        lines = [f"Review {self.path}{scope}: {c['total']} finding(s) (errors={c['error']}, warnings={c['warning']}, structure={c['structure']}, state={c['state']}, narrative={c['narrative']}, architecture={c['architecture']}, style={c['style']})"]
+        lines = [f"Review {self.path}{scope}: {c['total']} finding(s) (errors={c['error']}, warnings={c['warning']}, structure={c['structure']}, state={c['state']}, narrative={c['narrative']}, architecture={c['architecture']}, style={c['style']}, type={c['type']})"]
         if self.diagnostics:
             by_rule = Counter(d.code for d in self.diagnostics).most_common(12)
             by_file = Counter(d.path for d in self.diagnostics).most_common(10)
@@ -91,7 +92,7 @@ class ReviewReport:
     def __str__(self) -> str:
         c = self.counts
         scope = f" (since {self.since})" if self.since else ""
-        header = f"Review {self.path}{scope}: {c['total']} finding(s) (errors={c['error']}, structure={c['structure']}, state={c['state']}, narrative={c['narrative']}, architecture={c['architecture']}, style={c['style']})"
+        header = f"Review {self.path}{scope}: {c['total']} finding(s) (errors={c['error']}, structure={c['structure']}, state={c['state']}, narrative={c['narrative']}, architecture={c['architecture']}, style={c['style']}, type={c['type']})"
         if self.suppressed: header += f" [{len(self.suppressed)} legacy suppressed]"
         if not self.diagnostics: return header + "\nClean."
         return "\n".join([header, *(str(d) for d in self.diagnostics)])
@@ -566,7 +567,7 @@ def _git_changed_paths(root: Path, since: str) -> set[str]:
     changed = set()
     for cmd in (["git", "diff", "--name-only", since], ["git", "status", "--porcelain"]):
         proc = subprocess.run(cmd, cwd=root, text=True, capture_output=True)
-        if proc.returncode != 0: continue
+        if proc.returncode != 0: raise RuntimeError(f"Cannot review since {since!r}: {proc.stderr.strip()}")
         for ln in proc.stdout.splitlines():
             if item := (ln[3:].strip().split(" -> ")[-1] if cmd[1] == "status" else ln.strip()): changed.add(item)
     return changed
@@ -574,8 +575,7 @@ def _git_changed_paths(root: Path, since: str) -> set[str]:
 def _changed_targets_since(root: Path, since: str) -> tuple:
     changed, cells_by_file = _git_changed_paths(root, since), {}
     for rel in (r for r in changed if r.endswith(".ipynb") and (root / r).is_file()):
-        try: cells_by_file[rel] = {c.cell_id for c in diff_nb(root / rel, ref_a=since).changes if c.kind in ("added", "modified") and c.cell_id} or None
-        except Exception: cells_by_file[rel] = None
+        cells_by_file[rel] = changed_cells(root / rel, ref_a=since)
     return changed, cells_by_file
 
 # %% #cf4633ee
@@ -586,6 +586,16 @@ def _split_since(diags: list[Diagnostic], changed: set[str], cells_by_file: dict
         (active if d.path in changed and (cids is None or not d.cell_id or d.cell_id in cids) else suppressed).append(d)
     return active, suppressed
 
+# %% #f2ee60fe
+def _type_problems(path: Path, reviewed: dict) -> list[Diagnostic]:
+    from codeskill.typecheck import type_check
+    problems = []
+    for i in type_check(path, since=None).issues:
+        if i.path not in reviewed: continue
+        problems.append(Diagnostic(i.rule, "type", i.severity, i.path, i.message, i.cell_id,
+            reviewed[i.path].get(i.cell_id, ""), i.lineno, source="codeskill", lnhash=i.lnhash))
+    return problems
+
 # %% #d8ecc1c5
 @track_usage  # chkstyle: ignore - Aggregate the independent checks before the complete review example.
 def review_nb(
@@ -593,10 +603,11 @@ def review_nb(
     *,
     include_style: bool = True,  # Include `chkstyle` code and baseline narrative findings
     include_arch: bool = True,  # Include project-wide architecture and concept checks
+    include_types: bool = False,  # Include codeskill type diagnostics; requires nbskill[types]
     strict: bool = False,  # Raise `RuntimeError` when any active finding exists
     since: str | None = None,  # Limit active findings to files/cells changed since this git ref
 ) -> ReviewReport:
-    """Run structural, state, narrative, architecture, and optional `chkstyle` diagnostics on notebooks under `path`.
+    """Run structural, state, narrative, architecture, and optional style/type diagnostics on notebooks under `path`.
 
     Returns a `ReviewReport` (`.diagnostics`/`.findings`, iterable/indexable, `.ok`, `.counts`, `.summary()`, `.suppressed`)."""
     p = Path(path).expanduser()
@@ -607,14 +618,14 @@ def review_nb(
     graph = nb_graph(root if p.is_file() else p) if include_arch else None
     known_exports = {m: set(syms) for m, syms in graph.mod_exports.items()} if graph else None
     multi_owner = {m for m, nbs in graph.mod_to_nodes.items() if len(nbs) > 1} if graph else None
-    reviewed_rels = set()
+    reviewed = {}
     for nb_path in notebook_paths(p):
         rel = _rel(nb_path, root)
         if skip_pats and _skip_path(rel, skip_pats): continue
-        reviewed_rels.add(rel)
         nb = read_nb(nb_path)
         ch_map = _chapter_map(nb)
         id_to_idx = {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
+        reviewed[rel] = {cid: ch_map.get(idx, "") for cid, idx in id_to_idx.items()}
         diags.extend(_structure_problems(nb_path, nb, rel, ch_map, multi_owner_mods=multi_owner))
         diags.extend(_state_problems(nb, rel, ch_map, known_exports=known_exports))
         diags.extend(_narrative_problems(nb, rel, ch_map))
@@ -624,8 +635,9 @@ def review_nb(
         metrics[rel] = dict(cells=len(nb.cells), code=code_n, hidden=hide_n, hidden_pct=round(100 * hide_n / code_n) if code_n else 0)
     if graph is not None:
         arch_diags = _architecture_problems(graph, root, check_orphans=p.is_dir(), cfg=cfg)
-        if p.is_file(): arch_diags = [d for d in arch_diags if d.path in reviewed_rels]
+        if p.is_file(): arch_diags = [d for d in arch_diags if d.path in reviewed]
         diags.extend(arch_diags)
+    if include_types and reviewed: diags.extend(_type_problems(p, reviewed))
     chk_mixed = {(d.path, d.cell_id) for d in diags if d.source == "chkstyle" and d.code == "mixed-imports"}
     diags = [d for d in diags if d.code not in ignore_codes and not (d.source == "nbskill" and d.code == "mixed-import-cell" and (d.path, d.cell_id) in chk_mixed)]
     suppressed = []

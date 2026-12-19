@@ -23,3 +23,8 @@ jobs:
     steps:
       - id: docs
         uses: AnswerDotAI/workflows/ship-docs@master
+        env:
+          UV_INDEX_EASE_PASSWORD: ${{ secrets.EASE_PYPI_PASSWORD }}
+        with:
+          fastship: ''
+          install: bash .github/install.sh

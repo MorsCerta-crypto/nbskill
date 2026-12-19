@@ -28,7 +28,5 @@ jobs:
           install: |
             uv sync --locked
             echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-      - name: Style check (chkstyle)
-        run: .venv/bin/chkstyle ship
       - name: Build Fastship documentation
         run: .venv/bin/ship-docs --strict

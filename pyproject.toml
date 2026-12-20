@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-types = ["codeskill>=0.0.1"]
+types = ["codeskill>=0.0.2"]
 
 [project.urls]
 Repository = "https://github.com/MorsCerta-crypto/nbskill"
@@ -68,7 +68,7 @@ nav-links = [
 
 [dependency-groups]
 dev = [
-    "codeskill>=0.0.1",
+    "codeskill>=0.0.2",
     "ipykernel>=7.4.0",
     "jupyter>=1.1.1",
     "pre-commit>=4.7.0",

@@ -426,7 +426,7 @@ wheels = [
 
 [[package]]
 name = "codeskill"
-version = "0.0.1"
+version = "0.0.2"
 source = { registry = "https://pypi.ease-ai.de/simple/" }
 dependencies = [
     { name = "fastcore" },
@@ -437,7 +437,7 @@ dependencies = [
     { name = "ty" },
 ]
 wheels = [
-    { url = "https://pypi.ease-ai.de/simple/codeskill/codeskill-0.0.1-py3-none-any.whl", hash = "sha256:f8cd7ebb867362c75ecbbd774f8651f7f13f25baccfebd74e6ee7981a90df919" },
+    { url = "https://pypi.ease-ai.de/simple/codeskill/codeskill-0.0.2-py3-none-any.whl", hash = "sha256:9a093cad3d27b1264baea4b5bf338129dd16c0aca9847c917b1af5fb19c51adb" },
 ]
 
 [[package]]
@@ -1466,7 +1466,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "codeskill", marker = "extra == 'types'", specifier = ">=0.0.1", index = "https://pypi.ease-ai.de/simple/" },
+    { name = "codeskill", marker = "extra == 'types'", specifier = ">=0.0.2", index = "https://pypi.ease-ai.de/simple/" },
     { name = "execnb", specifier = ">=0.4.1" },
     { name = "fastaistyle", specifier = ">=0.0.25" },
     { name = "fastcore", specifier = ">=2.3.20" },
@@ -1477,7 +1477,7 @@ provides-extras = ["types"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "codeskill", specifier = ">=0.0.1", index = "https://pypi.ease-ai.de/simple/" },
+    { name = "codeskill", specifier = ">=0.0.2", index = "https://pypi.ease-ai.de/simple/" },
     { name = "ipykernel", specifier = ">=7.4.0" },
     { name = "jupyter", specifier = ">=1.1.1" },
     { name = "pre-commit", specifier = ">=4.7.0" },

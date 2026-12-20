@@ -54,4 +54,4 @@ For raw graph serialization (`.to_mermaid()`, `.to_json()`), import `nb_graph` f
 - `06_tidy.ipynb`: mechanical cell/class restructuring, narrative cleanup plans, and `nb-narrative-skip` lists.
 - `nbskill/skill.py`: pure-Python `nbskill.skill` Pyskill entry point and authoring contract."""
 
-__version__ = "0.0.29"
+__version__ = "0.0.30"

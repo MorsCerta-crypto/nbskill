@@ -110,9 +110,10 @@ def _split_heading_cell(cell) -> list:
     return [_make_split_cell(cell, head, [], first=True, cell_type="markdown")] + _split_heading_cell(mk_cell(tail, "markdown"))
 
 # %% #4a63f6a5
+def _skip_cell(cell, src: str) -> bool: return cell_directives(cell).get("chkstyle") == "skip" or chk_core.is_export_call(src)
 def _split_mixed_import_cell(cell) -> list:
     src = cell_source(cell)
-    if cell.get("cell_type") != "code" or is_eval_false(cell) or chk_core._skip_cell(src, src.splitlines()): return [cell]
+    if cell.get("cell_type") != "code" or is_eval_false(cell) or _skip_cell(cell, src): return [cell]
     dirs, code_lines, tree = _parse_code_body(cell)
     if tree is None or len(tree.body) < 2: return [cell]
     chunks = _stmt_chunks(code_lines, tree.body)
@@ -139,7 +140,7 @@ def _group_exported_chunks(chunks: list) -> list[str]:
 # %% #bf3db4b4
 def _split_exported_cell(cell, path: str) -> list:
     src = cell_source(cell)
-    if not is_exported(cell) or chk_core._skip_cell(src, src.splitlines()): return [cell]
+    if not is_exported(cell) or _skip_cell(cell, src): return [cell]
     dirs, code_lines, tree = _parse_code_body(cell)
     if tree is None or len(tree.body) < 2: return [cell]
     weight = sum(chk_core._def_weight(n) for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
@@ -177,7 +178,7 @@ def _rewrite_method_for_patch(code_lines: list[str], node, cls_name: str, as_pro
 # %% #f64e134c
 def _extract_patch_class(cell, path: str, reserved: set[str] | None = None) -> tuple:
     src = cell_source(cell)
-    if not is_exported(cell) or chk_core._skip_cell(src, src.splitlines()): return [cell], []
+    if not is_exported(cell) or _skip_cell(cell, src): return [cell], []
     dirs, code_lines, tree = _parse_code_body(cell)
     if tree is None or len(tree.body) != 1 or not isinstance(tree.body[0], ast.ClassDef): return [cell], []
     if chk_core._code_cell(cell, path)[0]["n"] <= chk_core.MAX_EXPORT_CELL_LINES and chk_core._statement_score(tree) <= chk_core.MAX_IMPLEMENTATION_SCORE:
@@ -338,10 +339,10 @@ def _suggest_cuts(cids: list[str], id_to_idx: dict, ch_map: dict, scores: dict) 
 def _after_prose_wins(nb, narr_cells: list, ch_map: dict, id_to_idx: dict) -> list[QuickWin]:
     wins, in_run, after_prose = [], False, False
     for c in narr_cells:
-        if c["skip"] or c["hide"]: continue
-        if c["typ"] == "md":
+        if c is None:
             after_prose = True
             continue
+        if c["skip"] or c["hide"]: continue
         if not (chk_core._statement_score(c["tree"]) if c["tree"] else c["n"]): continue
         if c["export"]: in_run = True
         elif after_prose: in_run = False
@@ -362,9 +363,9 @@ def narrative_plan(
     "Build an actionable narrative-cleanup work packet with stretches, quick wins, and `tests/` seeds."
     p = Path(path).expanduser()
     nb = read_nb(p)
-    _, narr_cells, _ = chk_core._notebook_cells(nb, str(p))
+    _, narr_cells, *_ = chk_core._notebook_cells(nb, str(p))
     ch_map, id_to_idx = _chapter_map(nb), {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
-    scores = {c["id"]: (chk_core._statement_score(c["tree"]) if c["tree"] else c["n"]) for c in narr_cells if c["typ"] == "code"}
+    scores = {c["id"]: (chk_core._statement_score(c["tree"]) if c["tree"] else c["n"]) for c in narr_cells if c is not None}
     runs, long_ex = [], []
     for iss in chk_core.check_nb(nb, str(p)):
         cid, idx = str(iss.cell_id or ""), id_to_idx.get(str(iss.cell_id or ""), -1)
@@ -378,7 +379,7 @@ def narrative_plan(
         elif iss.rule == "long-example-cell": long_ex.append(QuickWin("long-example", cid, ch_map.get(idx, ""), lh, iss.msg.split(" (hint:", 1)[0]))
     hidden = [QuickWin("hidden-test", str(c.get("id", "")), ch_map.get(i, ""), _cell_lnhash(c, 1), "hidden assertion cell promotable to lesson")
         for i, c in enumerate(nb.cells) if c.get("cell_type") == "code" and is_hidden(c) and not is_exported(c)
-        and not chk_core._skip_cell(s := cell_source(c), s.splitlines()) and (t := parse_cell_ast(c)[0]) is not None and _has_assertion(t)]
+        and not _skip_cell(c, cell_source(c)) and (t := parse_cell_ast(c)[0]) is not None and _has_assertion(t)]
     pub_syms = {d.name for c in nb.cells if is_exported(c) for d in cell_defs(c) if d.is_public}
     return NarrativePlan(str(p), runs, _after_prose_wins(nb, narr_cells, ch_map, id_to_idx), hidden, long_ex,
         _find_test_seeds(p, pub_syms, Path(tests_root) if tests_root is not None else None))

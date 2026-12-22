@@ -17,6 +17,7 @@ classifiers = [
 ]
 dependencies = [
     "execnb>=0.4.1",
+    "exhash>=0.4.28",
     "fastaistyle>=0.0.25",
     "fastcore>=2.3.20",
     "fastship>=0.1.32",

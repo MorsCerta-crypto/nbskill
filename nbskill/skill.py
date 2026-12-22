@@ -1,4 +1,6 @@
-r"""Create, convert, edit, execute, inspect, and review Jupyter and Fastship notebooks (`from nbskill.skill import *`).
+r"""Create, convert, edit, execute, inspect, and review Jupyter and Fastship notebooks (`import nbskill.skill as nbs`).
+
+Run in `clikernel`, not shell `python -c` or heredocs    /shell quoting corrupts notebook code and misses `clikernel` tools. Import `nbskill.skill` directly before `doc()` (`import nbskill` lacks `.skill`).
 
 Use `nbskill` for notebook semantics, single- and multi-repo graphs, impact analysis, project-`.venv` execution, and structural/architecture review. Prefer `exhash` (`cell_exhash`, `file_exhash`), `aidialog`, and `remold` for fine-grained line, cell, and AST edits; `chapter_context`, `symbol_context`, `search_nb`, and `review_nb` emit verified `lnhash` addresses directly.
 
@@ -9,7 +11,7 @@ Use `nbskill` for notebook semantics, single- and multi-repo graphs, impact anal
 - Inspect: `impact(target, scope)` (transitive blast radius + `ship-test` and `pytest` commands; accepts `list[Path]`), `trace_path(src, dst, scope)`, `chapter_context(path, chapter)`, `symbol_context(target, scope)`, `search_nb(pattern, path, ..., use_regex=True)` (`rgapi.nbrg` when installed; `use_regex=False` literal).
 - Create and edit: `create_nb` and `edit_nb` for atomic cell/metadata ops (targeted ops take `cell_id`); prefer `exhash` for line-level edits using emitted `lnhash` addresses.
 - Tidy: `tidy_nb(path, dry_run=True)` and `tidy_nbs(path)` split overloaded exported cells, headings, mixed imports, and optional `@patch` classes (`extract_patch=True`) with AST equivalence checks; `narrative_plan(path)` lists `long-implementation-run` cuts, `after-prose`/`#| hide` quick wins, and `tests/` seeds; `narrative_skip_list(root)` emits `nb-narrative-skip` paths.
-- Execute: `exec_nb` and `exec_nbs(..., only_dirty=True)` resolve the nearest project `.venv` (in-process `CaptureShell` when matching `sys.executable`, isolated subprocess otherwise), honor Fastship `eval`/`skip-execution`, save outputs and `executed_hash`, and optionally attach a `tracefunc` line trace (`trace_on_error=True`).
+- Execute: `exec_nb` and `exec_nbs(..., only_dirty=True)` resolve the nearest project `.venv` (in-process `CaptureShell` when matching `sys.executable`, isolated subprocess otherwise), honor Fastship `eval`/`skip-execution`, save outputs and `executed_hash`, and optionally attach a `tracefunc` line trace (`trace_on_error=True`). `ExecResult`: `ok`, `executed_ids`, `skipped_ids`, `outputs` (`CellOutput`), `failure`, `saved`.
 - Review and ship: `review_nb(path, since="HEAD")` checks structure, state, narrative, architecture (single-notebook, project-wide, `[tool.nbskill]` `ignore`/`skip_paths`/`layers`/`forbidden_imports`), and deduplicated `chkstyle`; read `.ok` and `.summary()` (`since=` moves unchanged legacy findings to `.suppressed`); `strict=True` raises `RuntimeError` on any finding (CI/assertions only). Check `diff_nb` and `notebook_state`, then `ship-export` and `ship-test`.
 
 Raw graph export (`.to_mermaid()`, `.to_json()`): `from nbskill.graph import nb_graph`. In-memory Python-to-cells conversion: `from nbskill.work import py_to_cells`.

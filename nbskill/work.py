@@ -623,12 +623,12 @@ def edit_nb(
     return EditResult(str(p), changed, dry_run, len(ops), diff, inserted)
 
 # %% #c0fbcc43
-SKILL_TARGETS = {"codex": (".codex", "skills"), "antigravity": (".gemini", "config", "skills")}
+SKILL_TARGETS = dict(codex=(".codex", "skills"), antigravity=(".gemini", "config", "skills"), claude=(".claude", "skills"))
 
 def install_skill(
     skills_dir: str | Path | None = None,  # Destination skills directory (overrides `target`)
     *,
-    target: str = "codex",  # Named agent target (`codex` or `antigravity`) when `skills_dir` is omitted
+    target: str = "codex",  # Named agent target (`codex`, `antigravity`, or `claude`) when `skills_dir` is omitted
     overwrite: bool = False,  # Overwrite an existing differing `SKILL.md`
 ) -> dict[str, str]:
     "Install `nbskill`'s `SKILL.md` into `<skills_dir>/jupyter-notebooks/SKILL.md`."

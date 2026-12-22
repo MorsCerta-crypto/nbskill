@@ -516,6 +516,22 @@ wheels = [
 ]
 
 [[package]]
+name = "exhash"
+version = "0.4.29"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fastcore" },
+    { name = "httpx2" },
+    { name = "rgapi" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d9/08/72f0849df330bf4fd2efa374f3653ef84ea2edb681d4342de0589f28ed99/exhash-0.4.29.tar.gz", hash = "sha256:a5ec5cb4e88e05d54d1dee81824f2c56d8ae31ad9e4eda916d42f11a0e44104d", size = 96149, upload-time = "2026-12-22T04:19:05.589Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0b/6f/b52fb081cbf4773add5b0de69f45d994f71bbe3cdb328071c7abb7338217/exhash-0.4.29-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:fcc89726f1a045221ba13eddce1c39b69687fa58d297830470e27438ab9becc2", size = 2393553, upload-time = "2026-12-22T04:19:00.983Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/5b/ac354d394f6d87a8a70099c52dc13623d0b1b0e688d86e5be438ac930710/exhash-0.4.29-cp311-abi3-manylinux_2_31_aarch64.whl", hash = "sha256:6ee2b1eb4a9317eed991dfeef29e8d23444f2a687fb9ddf3d1b8d7b55a3e502e", size = 2283819, upload-time = "2026-12-22T04:19:02.699Z" },
+    { url = "https://files.pythonhosted.org/packages/20/28/9547edce47b60dd9c28476aaf9e6d2cc8fd1ad03a690790b01eef98d0e69/exhash-0.4.29-cp311-abi3-manylinux_2_31_x86_64.whl", hash = "sha256:b56b6c2ff09b5bdf76d88f8b5269e4d791bf07f480f08c4f98e54fb65b38a41c", size = 2381877, upload-time = "2026-12-22T04:19:04.343Z" },
+]
+
+[[package]]
 name = "fast5ever"
 version = "0.1.8"
 source = { registry = "https://pypi.org/simple" }
@@ -1424,6 +1440,7 @@ name = "nbskill"
 source = { editable = "." }
 dependencies = [
     { name = "execnb" },
+    { name = "exhash" },
     { name = "fastaistyle" },
     { name = "fastcore" },
     { name = "fastship" },
@@ -1448,6 +1465,7 @@ dev = [
 requires-dist = [
     { name = "codeskill", marker = "extra == 'types'", specifier = ">=0.0.2", index = "https://pypi.ease-ai.de/simple/" },
     { name = "execnb", specifier = ">=0.4.1" },
+    { name = "exhash", specifier = ">=0.4.28" },
     { name = "fastaistyle", specifier = ">=0.0.25" },
     { name = "fastcore", specifier = ">=2.3.20" },
     { name = "fastship", specifier = ">=0.1.32" },

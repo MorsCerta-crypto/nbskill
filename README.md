@@ -42,17 +42,17 @@ assert project_map.notebooks and arch.counts["library"] and report.ok
 arch
 ```
 
-**Architecture** `nbskill` — 8 library nbs, 1 unexported, 2 handwritten `.py`, 3 tests · 357 symbols, 1213 edges
+**Architecture** `nbskill` — 8 library nbs, 1 unexported, 2 handwritten `.py`, 3 tests · 360 symbols, 1224 edges
 
 | Module | Layer | In | Out | Title |
 |--- |--- |--- |--- |--- |
 | `ship/00_core.ipynb` | L0 | 8 | 0 | Core |
 | `ship/01_state.ipynb` | L1 | 6 | 1 | State and diffs |
-| `ship/02_graph.ipynb` | L1 | 4 | 1 | Project graph |
+| `ship/02_graph.ipynb` | L1 | 5 | 1 | Project graph |
 | `ship/03_context.ipynb` | L2 | 2 | 3 | Context search |
 | `ship/04_review.ipynb` | L3 | 2 | 4 | Structural and style review |
 | `ship/04_execution.ipynb` | L2 | 1 | 2 | Executing notebooks |
-| `ship/05_work.ipynb` | L3 | 1 | 3 | Creating, editing, and executing notebooks |
+| `ship/05_work.ipynb` | L3 | 1 | 4 | Creating, editing, and executing notebooks |
 | `ship/06_tidy.ipynb` | L4 | 1 | 4 | Tidying and narrative planning |
 
 ```mermaid
@@ -81,6 +81,7 @@ flowchart LR
     n_ship_04_review_ipynb --> n_ship_02_graph_ipynb
     n_ship_04_review_ipynb --> n_ship_01_state_ipynb
     n_ship_05_work_ipynb --> n_ship_00_core_ipynb
+    n_ship_05_work_ipynb --> n_ship_02_graph_ipynb
     n_ship_05_work_ipynb --> n_ship_01_state_ipynb
     n_ship_05_work_ipynb --> n_ship_04_execution_ipynb
     n_ship_06_tidy_ipynb --> n_ship_00_core_ipynb

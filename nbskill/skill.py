@@ -6,7 +6,7 @@ Use `nbskill` for notebook semantics, single- and multi-repo graphs, impact anal
 
 ### Workflow
 
-- Ownership: `generated_owner(py_path)` before editing `.py`; edit owning `.ipynb` when returned; migrate with `py_to_nb(py_path, dry_run=True)`.
+- Ownership: `generated_owner(py_path)` before editing `.py`; edit owning `.ipynb` when returned; migrate with `py_to_nb(py_path, dry_run=True)` or `py_dir_to_nbs(pkg_dir, dry_run=True)`.
 - Orient: `nb_arch(path)` (hubs, layers, communities, inversions; accepts `list[Path]` for multi-repo graphs), `nb_map(path, brief=True)` (one line per notebook; omit `brief` for chapter detail), `cell_semantics(path)`.
 - Inspect: `impact(target, scope)` (transitive blast radius + `ship-test` and `pytest` commands; accepts `list[Path]`), `trace_path(src, dst, scope)`, `chapter_context(path, chapter)`, `symbol_context(target, scope)`, `search_nb(pattern, path, ..., use_regex=True)` (`rgapi.nbrg` when installed; `use_regex=False` literal).
 - Create and edit: `create_nb` and `edit_nb` for atomic cell/metadata ops (targeted ops take `cell_id`); prefer `exhash` for line-level edits using emitted `lnhash` addresses.
@@ -56,7 +56,7 @@ with TemporaryDirectory() as tmp:
 res_run
 ```"""
 
-__all__ = ['create_nb', 'py_to_nb', 'edit_nb', 'exec_nb', 'exec_nbs', 'nb_arch', 'impact', 'trace_path', 'nb_map',
+__all__ = ['create_nb', 'py_to_nb', 'py_dir_to_nbs', 'edit_nb', 'exec_nb', 'exec_nbs', 'nb_arch', 'impact', 'trace_path', 'nb_map',
            'generated_owner', 'chapter_context', 'symbol_context', 'search_nb', 'review_nb', 'diff_nb',
            'notebook_state', 'cell_semantics', 'tidy_nb', 'tidy_nbs', 'narrative_plan', 'narrative_skip_list']
 
@@ -66,4 +66,4 @@ from .graph import impact, nb_arch, trace_path
 from .review import review_nb
 from .state import diff_nb, notebook_state
 from .tidy import narrative_plan, narrative_skip_list, tidy_nb, tidy_nbs
-from .work import create_nb, edit_nb, exec_nb, exec_nbs, py_to_nb
+from .work import create_nb, edit_nb, exec_nb, exec_nbs, py_dir_to_nbs, py_to_nb

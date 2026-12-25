@@ -9,8 +9,24 @@ from nbskill.graph import nb_graph
 from nbskill.work import install_skill, install_skill_cli, py_to_cells
 
 
+def test_py_to_nb_and_py_dir_to_nbs_use_ship_dir_and_layers(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n')
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo/__init__.py").write_text("")
+    (tmp_path / "demo/skill.py").write_text("# skipped\n")
+    (tmp_path / "demo/core.py").write_text('BASE = 1\n')
+    (tmp_path / "demo/app.py").write_text('from .core import BASE\ndef run(): return BASE + 1\n')
+    planned = nbs.py_dir_to_nbs(tmp_path / "demo", test_imports=True, export_footer=True, dry_run=True)
+    assert [(Path(r.path).parent.name, Path(r.path).name) for r in planned] == [("ship", "00_core.ipynb"), ("ship", "01_app.ipynb")]
+    created = nbs.py_dir_to_nbs(tmp_path / "demo", test_imports=True, export_footer=True)
+    app_srcs = [c.source for c in read_nb(created[1].path).cells]
+    assert any(s.startswith("#| hide\nfrom fastcore.test") for s in app_srcs)
+    assert app_srcs[-1] == "#| hide\n#| eval: false\nimport fastship\nfastship.ship_export()"
+    assert any("from demo.core import BASE" in s for s in app_srcs)
+
+
 def test_public_pyskill_surface():
-    expected = {"create_nb", "py_to_nb", "edit_nb", "exec_nb", "exec_nbs", "nb_arch", "impact", "trace_path",
+    expected = {"create_nb", "py_to_nb", "py_dir_to_nbs", "edit_nb", "exec_nb", "exec_nbs", "nb_arch", "impact", "trace_path",
         "nb_map", "generated_owner", "chapter_context", "symbol_context", "search_nb", "review_nb", "diff_nb",
         "notebook_state", "cell_semantics", "tidy_nb", "tidy_nbs", "narrative_plan", "narrative_skip_list"}
     assert set(nbs.__all__) == expected
@@ -145,12 +161,21 @@ def test_graph_architecture_impact_and_hybrid_checks(tmp_path):
 
 def test_create_nb_and_exec_nb_saves_and_returns_outputs(tmp_path):
     nb_path = tmp_path / "calc.ipynb"
-    spec = (
-        "%%markdown\n## Math\n---\n"
-        "%%markdown\n`double` doubles a number.\n---\n"
-        "%%code\n#| export\ndef double(x): return x * 2\n---\n"
-        "%%code\nprint('running')\nans = double(21)\nassert ans == 42\nans"
-    )
+    spec = """%%markdown
+## Math
+---
+%%markdown
+`double` doubles a number.
+---
+%%code
+#| export
+def double(x): return x * 2
+---
+%%code
+print('running')
+ans = double(21)
+assert ans == 42
+ans"""
     preview = nbs.create_nb(nb_path, spec, default_exp="calc", title="Calc", subtitle="Math helpers.", dry_run=True)
     assert preview.dry_run and not nb_path.exists() and preview.exported_symbols == ["double"]
 
@@ -185,18 +210,29 @@ def test_py_to_nb_converts_module_sections_percent_and_guards_generated(tmp_path
     (tmp_path / "shop/__init__.py").write_text("")
     (tmp_path / "shop/rates.py").write_text("TAX = 0.2\n")
     py_mod = tmp_path / "shop/billing.py"
-    py_mod.write_text(
-        '"""Invoice billing helpers.\n\nExtra intro detail.\n"""\n\n'
-        "from .rates import TAX\n\n"
-        "__all__ = ['gross', 'TAX']\n\n"
-        'CURRENCY = "EUR"\n\n'
-        "def _round(v): return round(v, 2)\n\n"
-        "def internal_only(v):\n    return _round(v)\n\n"
-        "def gross(net):\n"
-        '    """Apply tax to net amount."""\n'
-        "    return _round(net * (1 + TAX))\n\n"
-        'if __name__ == "__main__":\n    print(gross(100))\n'
-    )
+    py_mod.write_text('''\"\"\"Invoice billing helpers.
+
+Extra intro detail.
+\"\"\"
+
+from .rates import TAX
+
+__all__ = ['gross', 'TAX']
+
+CURRENCY = "EUR"
+
+def _round(v): return round(v, 2)
+
+def internal_only(v):
+    return _round(v)
+
+def gross(net):
+    \"\"\"Apply tax to net amount.\"\"\"
+    return _round(net * (1 + TAX))
+
+if __name__ == "__main__":
+    print(gross(100))
+''')
     res = nbs.py_to_nb(py_mod)
     nb_path = Path(res.path)
     assert nb_path == tmp_path / "ship/billing.ipynb"
@@ -217,8 +253,7 @@ def test_py_to_nb_converts_module_sections_percent_and_guards_generated(tmp_path
     nbs.edit_nb(nb_path, [
         dict(op="insert_cell", after=setup_cell.id, source='assert CURRENCY == "EUR"\nCURRENCY'),
         dict(op="insert_cell", after=int_cell.id, source="assert internal_only(1.234) == 1.23\ninternal_only(1.234)"),
-        dict(op="insert_cell", after=gross_cell.id, source="assert gross(100) == 120.0\ngross(100)"),
-    ])
+        dict(op="insert_cell", after=gross_cell.id, source="assert gross(100) == 120.0\ngross(100)")])
     run = nbs.exec_nb(nb_path)
     assert run.ok and run.saved and any("120.0" in o.text for o in run.outputs)
     rev = nbs.review_nb(nb_path, include_style=False, include_arch=False)
@@ -260,8 +295,7 @@ def test_split_merge_meta_exec_nbs_and_strict_review(tmp_path):
 
     sm = nbs.edit_nb(nb_path, [
         dict(op="set_meta", cell_id=read_nb(nb_path).cells[-1].id, meta=dict(nbdev=dict(export="true"), tags=["core"])),
-        dict(op="set_meta", meta=dict(custom_flag=True)),
-    ])
+        dict(op="set_meta", meta=dict(custom_flag=True))])
     assert sm.changed and "# meta:" in sm.diff and "# nb-meta:" in sm.diff
     assert read_nb(nb_path).metadata["custom_flag"] is True
     rm = nbs.edit_nb(nb_path, [dict(op="set_meta", cell_id=read_nb(nb_path).cells[-1].id, meta=dict(nbdev=dict(export=None)))])
@@ -485,7 +519,8 @@ def test_usage_logging_suppression_and_subprocess_runner(tmp_path, monkeypatch):
     write_nb(new_nb([mk_cell(f"import nbskill.core as c, nbskill.skill as nbs\nassert c.usage_log_path() is None\nnbs.nb_map({str(nb_p)!r})")]), nb_p)
     monkeypatch.setenv("NBSKILL_USAGE_LOG", str(log_p))
     assert nbs.exec_nb(nb_p, save_outputs=False).ok
-    assert _exec_nb_subprocess(nb_p, Path(sys.executable), chapter=None, through=None, save_outputs=False, timeout=None, max_output_chars=800, trace_on_error=False).ok
+    assert _exec_nb_subprocess(nb_p, Path(sys.executable), chapter=None, through=None,
+        save_outputs=False, timeout=None, max_output_chars=800, trace_on_error=False).ok
     @track_usage
     def _boom(): raise RuntimeError("Header:\n  File 'x.py'\nModuleNotFoundError: nbskill")
     with pytest.raises(RuntimeError): _boom()

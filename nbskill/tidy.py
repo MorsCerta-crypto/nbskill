@@ -144,8 +144,9 @@ def _split_exported_cell(cell, path: str) -> list:
     dirs, code_lines, tree = _parse_code_body(cell)
     if tree is None or len(tree.body) < 2: return [cell]
     weight = sum(chk_core._def_weight(n) for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
-    over_score = chk_core._statement_score(tree) > chk_core.MAX_IMPLEMENTATION_SCORE
-    if weight <= chk_core.MAX_CELL_DEFS and chk_core._code_cell(cell, path)[0]["n"] <= chk_core.MAX_EXPORT_CELL_LINES and not over_score: return [cell]
+    cc = chk_core._code_cell(cell, path)[0]
+    over_score = chk_core._statement_score(cc) > chk_core.MAX_IMPLEMENTATION_SCORE
+    if weight <= chk_core.MAX_CELL_DEFS and cc["n"] <= chk_core.MAX_EXPORT_CELL_LINES and not over_score: return [cell]
     groups = _group_exported_chunks(_stmt_chunks(code_lines, tree.body))
     return [_make_split_cell(cell, grp, dirs, first=(i == 0)) for i, grp in enumerate(groups)] if len(groups) > 1 else [cell]
 
@@ -181,8 +182,8 @@ def _extract_patch_class(cell, path: str, reserved: set[str] | None = None) -> t
     if not is_exported(cell) or _skip_cell(cell, src): return [cell], []
     dirs, code_lines, tree = _parse_code_body(cell)
     if tree is None or len(tree.body) != 1 or not isinstance(tree.body[0], ast.ClassDef): return [cell], []
-    if chk_core._code_cell(cell, path)[0]["n"] <= chk_core.MAX_EXPORT_CELL_LINES and chk_core._statement_score(tree) <= chk_core.MAX_IMPLEMENTATION_SCORE:
-        return [cell], []
+    cc = chk_core._code_cell(cell, path)[0]
+    if cc["n"] <= chk_core.MAX_EXPORT_CELL_LINES and chk_core._statement_score(cc) <= chk_core.MAX_IMPLEMENTATION_SCORE: return [cell], []
     cls = tree.body[0]
     guarded = (reserved or set()) | {d.value.id for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         for d in n.decorator_list if isinstance(d, ast.Attribute) and d.attr in ("setter", "deleter") and isinstance(d.value, ast.Name)}
@@ -343,7 +344,7 @@ def _after_prose_wins(nb, narr_cells: list, ch_map: dict, id_to_idx: dict) -> li
             after_prose = True
             continue
         if c["skip"] or c["hide"]: continue
-        if not (chk_core._statement_score(c["tree"]) if c["tree"] else c["n"]): continue
+        if not chk_core._statement_score(c): continue
         if c["export"]: in_run = True
         elif after_prose: in_run = False
         elif in_run:
@@ -365,7 +366,7 @@ def narrative_plan(
     nb = read_nb(p)
     _, narr_cells, *_ = chk_core._notebook_cells(nb, str(p))
     ch_map, id_to_idx = _chapter_map(nb), {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
-    scores = {c["id"]: (chk_core._statement_score(c["tree"]) if c["tree"] else c["n"]) for c in narr_cells if c is not None}
+    scores = {c["id"]: chk_core._statement_score(c) for c in narr_cells if c is not None}
     runs, long_ex = [], []
     for iss in chk_core.check_nb(nb, str(p)):
         cid, idx = str(iss.cell_id or ""), id_to_idx.get(str(iss.cell_id or ""), -1)

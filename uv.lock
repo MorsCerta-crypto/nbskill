@@ -424,15 +424,6 @@ wheels = [
 ]
 
 [[package]]
-name = "cognitive-complexity"
-version = "1.3.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "setuptools" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/6a/ff/3cd46792fcbf742458083527407bc336efe382b168595583a06c70bf8e54/cognitive_complexity-1.3.0.tar.gz", hash = "sha256:a0cfbd47dee0b19f4056f892389f501694b205c3af69fb703cc744541e03dde5", size = 5650, upload-time = "2022-08-09T07:07:52.952Z" }
-
-[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -547,18 +538,17 @@ wheels = [
 
 [[package]]
 name = "fastaistyle"
-version = "0.0.29"
+version = "0.0.36"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cognitive-complexity" },
     { name = "fastcore" },
     { name = "ipycore" },
     { name = "pyflakes" },
     { name = "rgapi" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7e/bc/5b4f115f00b6d19a3ed5a8c509992696d5ad4eabe4f16c6e8ac87f76daf7/fastaistyle-0.0.29.tar.gz", hash = "sha256:319f874470fc22579f45f40af96729826dd68e5b6da0b2ece6f8df13deee93ce", size = 109109, upload-time = "2026-12-21T05:18:34.298Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/85/c6/b6f8cb15ca87ab915599ced3394402d5eff3000e005fa46ee05389860d68/fastaistyle-0.0.36.tar.gz", hash = "sha256:def596fdda0b1803c41353692c48999a3917bc779745ebb57b3fbe1f3ba6389f", size = 56870, upload-time = "2026-12-28T01:36:34.155Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4b/d6/633279cb85a33bb63d576c92b08c927fa4ef843d7171f59673e797209d86/fastaistyle-0.0.29-py3-none-any.whl", hash = "sha256:113a7e0ae514150b5500299542df6ff7b022d0180e117b4ae083c139a42224c6", size = 70744, upload-time = "2026-12-21T05:18:32.716Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/95/c8958f7fe937529e8719ced98f212747a7f99c57e658589f1b24c8d39393/fastaistyle-0.0.36-py3-none-any.whl", hash = "sha256:267c91515233ecdcbb66ee4bed5b4c831d72ce493077847483c05df4b5730c03", size = 38959, upload-time = "2026-12-28T01:36:32.852Z" },
 ]
 
 [[package]]
@@ -575,11 +565,11 @@ wheels = [
 
 [[package]]
 name = "fastcore"
-version = "2.3.29"
+version = "2.3.46"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/fa/3c/f3691b74548c792480d3aeb51616540bd7a1a6d538e87ee06857e221d02d/fastcore-2.3.29.tar.gz", hash = "sha256:c753eea9bec5b6eae1ecf58ddd45bc16b0eaf303b658c188a4501a19f7ddb7b3", size = 167979, upload-time = "2026-12-21T04:53:57.225Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6d/00/780cc0eca7bb1bd080534eb6240be4b4a993ad843a5f26c9283c509752c9/fastcore-2.3.46.tar.gz", hash = "sha256:7d5ab3c4ebcfe363b5c44cc4ceb2273554a908ae7f5b72c01f6480bad2bd1ef4", size = 171387, upload-time = "2026-12-28T01:33:16.543Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6e/a5/a2c163dd63253c3b8b516015456970484abf08817fdf1d88791cdc370ad4/fastcore-2.3.29-py3-none-any.whl", hash = "sha256:1e61cd7c20e1c1a4b6e2446a92d331605ccded29a787e2ffdf02a1e35aa8afe3", size = 176523, upload-time = "2026-12-21T04:53:55.926Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/35/754eb8bd364276797a550eedc1c4850b9e06fe98215081d3b1b6e5504288/fastcore-2.3.46-py3-none-any.whl", hash = "sha256:4f0f50cfe6d743c5934a49c07af55796f62c57e3f2959c85c26792e88db02d65", size = 180443, upload-time = "2026-12-28T01:33:15.228Z" },
 ]
 
 [[package]]
@@ -1466,7 +1456,7 @@ requires-dist = [
     { name = "codeskill", marker = "extra == 'types'", specifier = ">=0.0.2", index = "https://pypi.ease-ai.de/simple/" },
     { name = "execnb", specifier = ">=0.4.1" },
     { name = "exhash", specifier = ">=0.4.28" },
-    { name = "fastaistyle", specifier = ">=0.0.25" },
+    { name = "fastaistyle", specifier = ">=0.0.36" },
     { name = "fastcore", specifier = ">=2.3.20" },
     { name = "fastship", specifier = ">=0.1.32" },
     { name = "pyskills", specifier = ">=0.0.45" },
@@ -2114,15 +2104,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/aa/9c/41c11853a5fb67b4639993a628182d326ffe4327eb28a125d202fb49950f/send2trash-2.2.0.tar.gz", hash = "sha256:e0ac412073f7984288908d9d8b8d13c82be69a615bb513d948fa2f053447970a", size = 19703, upload-time = "2026-11-12T00:35:19.813Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b2/de/7a9e77bd4c5f6eb11d90eb75807c1e1f0ea54997b05ae86d6fc5fa080c04/send2trash-2.2.0-py3-none-any.whl", hash = "sha256:7f540296d59744fbf2f88b0d6f3a484af78c94d3c20e0875a4d5eed61aef037c", size = 17436, upload-time = "2026-11-12T00:35:18.674Z" },
-]
-
-[[package]]
-name = "setuptools"
-version = "84.2.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/70/b3/c19426f783614d625699a4b247faf628ea9ab1db228674491767b417f9e1/setuptools-84.2.1.tar.gz", hash = "sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc", size = 1230289, upload-time = "2026-10-20T19:01:37.742Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl", hash = "sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2", size = 876263, upload-time = "2026-10-20T19:01:35.678Z" },
 ]
 
 [[package]]

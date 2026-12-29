@@ -18,8 +18,8 @@ from fastship.diff import changed_cells
 from .context import cell_semantics
 from .core import (_md_table, cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
-    notebook_default_exp, notebook_export_targets, notebook_paths, parse_cell_ast, project_root, track_usage)
-from .graph import ProjectGraph, nb_graph
+    clean_python_source, notebook_default_exp, notebook_export_targets, notebook_paths, package_name, parse_cell_ast, project_root, track_usage)
+from .graph import ProjectGraph, _qual_mod, _resolve_import_mod, nb_graph
 from .state import cell_dependencies
 
 # %% #6904c6a0
@@ -158,24 +158,58 @@ _PY_CELL_ID_RE = re.compile(r"^#\s*%%\s+(?:.+?\.ipynb\s+)?#([A-Za-z0-9_-]+)", re
 
 def _is_import_stmt(node) -> bool: return isinstance(node, (ast.Import, ast.ImportFrom))
 
+def _norm_export_ast(src: str, cur_mod: str) -> str | None:
+    cleaned = clean_python_source(src)
+    if not cleaned or not cleaned.strip(): return ""
+    try: tree = ast.parse(cleaned)
+    except SyntaxError: return None
+    stmts = []
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            rm = _resolve_import_mod("." * node.level + (node.module or ""), cur_mod)
+            stmts.append(("ImportFrom", rm, tuple(sorted((a.name, a.asname or "") for a in node.names))))
+        elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_all_" for t in node.targets): continue
+        else: stmts.append(ast.dump(node, include_attributes=False))
+    return repr(stmts)
+
 def _export_sync_problems(nb_path: Path, nb, rel: str, *, multi_owner_mods: set[str] | None = None) -> list[Diagnostic]:
     targets = notebook_export_targets(nb_path, nb)
     if not targets: return []
-    default_exp = notebook_default_exp(nb)
+    default_exp, pkg = notebook_default_exp(nb), package_name(project_root(nb_path))
     problems = []
     for mod, py_path in targets.items():
         if not py_path.is_file():
             problems.append(_diag("exported-py-missing", "structure", rel, f"Generated module `{py_path.name}` is missing", severity="error", hint="Run `ship-export`"))
             continue
         py_text = py_path.read_text(encoding="utf-8", errors="replace")
-        py_ids = set(_PY_CELL_ID_RE.findall(py_text))
-        nb_ids = {str(c.get("id", "")) for c in nb.cells if cell_export_module(c, default_exp) == mod and c.get("id")}
+        matches = list(_PY_CELL_ID_RE.finditer(py_text))
+        py_blocks = {m.group(1): py_text[m.end():matches[i + 1].start() if i + 1 < len(matches) else len(py_text)] for i, m in enumerate(matches)}
+        nb_cells = {str(c.get("id", "")): c for c in nb.cells if cell_export_module(c, default_exp) == mod and c.get("id")}
         is_shared = bool(multi_owner_mods and any(m == mod or m.endswith("." + mod) for m in multi_owner_mods))
-        if py_ids and nb_ids and ((not (nb_ids <= py_ids)) if is_shared else (py_ids != nb_ids)):
-            problems.append(_diag("exported-py-stale", "structure", rel, f"Generated `{py_path.name}` cell IDs differ from notebook exports", hint="Run `ship-export` to sync generated Python"))
+        cur_mod = _qual_mod(pkg, mod)
+        ids_diff = (not (set(nb_cells) <= set(py_blocks))) if is_shared else (set(py_blocks) != set(nb_cells))
+        stale = (bool(nb_cells) and not py_text.strip()) or (bool(py_blocks) and bool(nb_cells) and ids_diff)
+        if not stale and nb_cells and py_blocks:
+            stale = any(_norm_export_ast(cell_source(c), cur_mod) != _norm_export_ast(py_blocks[cid], cur_mod)
+                for cid, c in nb_cells.items() if cid in py_blocks)
+        if stale:
+            problems.append(_diag("exported-py-stale", "structure", rel, f"Generated `{py_path.name}` differs from notebook exports", hint="Run `ship-export` to sync generated Python"))
         py_code_lines = sum(bool(ln.strip()) and not ln.lstrip().startswith("#") for ln in py_text.splitlines())
         if py_code_lines > 800:
             problems.append(_diag("large-generated-py", "structure", rel, f"Generated `{py_path.name}` has {py_code_lines} code lines", hint="Split the notebook into smaller focused modules"))
+    return problems
+
+# %% #824241e6
+def _silent_except_problems(tree, cell, rel: str, ch: str) -> list[Diagnostic]:
+    problems = []
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.ExceptHandler): continue
+        broad_names = ("Exception", "BaseException")
+        broad = (n.type is None or (isinstance(n.type, ast.Name) and n.type.id in broad_names)
+            or (isinstance(n.type, ast.Tuple) and any(isinstance(e, ast.Name) and e.id in broad_names for e in n.type.elts)))
+        empty = all(isinstance(s, ast.Pass) or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and s.value.value is Ellipsis) for s in n.body)
+        if broad and empty:
+            problems.append(_diag("silent-except", "structure", rel, "Broad `except` silently swallows all errors without logging or handling", cell=cell, chapter=ch, lineno=n.lineno, hint="Catch a specific exception or log/re-raise instead of `pass`"))
     return problems
 
 def _structure_problems(nb_path: Path, nb, rel: str, ch_map: dict[int, str], *, multi_owner_mods: set[str] | None = None) -> list[Diagnostic]:
@@ -197,6 +231,7 @@ def _structure_problems(nb_path: Path, nb, rel: str, ch_map: dict[int, str], *, 
         has_other = any(not _is_import_stmt(n) for n in tree.body)
         if has_imp and has_other and not is_eval_false(cell, default_eval):
             problems.append(_diag("mixed-import-cell", "structure", rel, "Cell mixes top-level imports with other statements", cell=cell, chapter=ch, hint="Put imports in their own dedicated cell"))
+        if is_exported(cell): problems.extend(_silent_except_problems(tree, cell, rel, ch))
         scope = "exported" if is_exported(cell) else "lesson"
         for imp in cell_imports(cell):
             key = (scope, imp.module, imp.name, imp.alias)
@@ -225,16 +260,35 @@ def _later_binder(bindings_by_idx: list, name: str, after_idx: int) -> int | Non
     return None
 
 # %% #f48c13f7
-def _call_order_problems(nb, cell, idx: int, rel: str, ch: str, tree, cell_avail: set, defs_per_cell: list) -> list[Diagnostic]:
+def _call_order_problems(nb, cell, idx: int, rel: str, ch: str, tree, cell_avail: set, defs_per_cell: list, *, star_imported: bool = False) -> list[Diagnostic]:
     problems = []
     for cname, lineno in _top_level_calls(tree):
         if cname in cell_avail: continue
         later = _later_binder(defs_per_cell, cname, idx)
         if later is not None:
             problems.append(_diag("cell-order", "state", rel, f"`{cname}` is called before its definition/import in later cell {nb.cells[later].get('id', later)}", cell=cell, chapter=ch, lineno=lineno, severity="error", hint="Move the definition or import above this call"))
-        else:
+        elif not star_imported:
             problems.append(_diag("missing-import", "state", rel, f"`{cname}` is called without an earlier definition or import", cell=cell, chapter=ch, lineno=lineno, hint="Import or define the callable above this cell"))
     return problems
+
+# %% #8469b1f8
+_MODULE_GLOBALS = frozenset({"__name__", "__file__", "__doc__", "__package__", "__spec__",
+    "__loader__", "__cached__", "__all__", "__annotations__", "__builtins__", "__path__"})
+
+def _undefined_exported_names(nb, rel: str, ch_map: dict, defs_per_cell: list,
+    reads_per_cell: list, eval_flags: list, known_exports: dict | None) -> list[Diagnostic]:
+    exp_avail, exp_idxs = set(_BUILTINS) | _MODULE_GLOBALS, []
+    for idx, cell in enumerate(nb.cells):
+        if cell.get("cell_type") != "code" or not is_exported(cell) or eval_flags[idx]: continue
+        exp_avail.update(defs_per_cell[idx])
+        for imp in cell_imports(cell):
+            if not imp.is_star: continue
+            if known_exports and imp.module in known_exports: exp_avail.update(known_exports[imp.module])
+            else: return []
+        exp_idxs.append(idx)
+    return [_diag("undefined-name", "state", rel, f"Exported code references undefined name `{name}`",
+        cell=nb.cells[idx], chapter=ch_map.get(idx, ""), severity="error",
+        hint=f"Import or define `{name}` in an exported cell") for idx in exp_idxs for name in sorted(reads_per_cell[idx] - exp_avail)]
 
 # %% #7453ce8f
 def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = None) -> list[Diagnostic]:  # chkstyle: ignore - The ordered state scan is demonstrated as a complete operation.
@@ -264,21 +318,24 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
             problems.append(_diag("eval-false-dependency", "state", rel, f"Active cell depends on `{name}` defined only in an `#| eval: false` cell", cell=cell, chapter=ch, severity="error", hint="Define the dependency in an executed cell or mark this cell `#| eval: false`"))
         tree, _ = parse_cell_ast(cell)
         cell_avail = active_defs | defs_per_cell[idx]
-        if tree is not None and not star_imported:
-            problems.extend(_call_order_problems(nb, cell, idx, rel, ch, tree, cell_avail, defs_per_cell))
+        if tree is not None:
+            problems.extend(_call_order_problems(nb, cell, idx, rel, ch, tree, cell_avail, defs_per_cell, star_imported=star_imported))
+        cell_imps = cell_imports(cell)
         if not is_exported(cell):
+            imp_aliases = {imp.alias for imp in cell_imps}
             for name in reads_per_cell[idx]:
                 if name in defined_in: read_after_def.add(name)
             for name in sorted(defs_per_cell[idx]):
-                if name in read_after_def and len(name) >= 4 and not name.startswith("_") and name not in _SHORT_SCRATCH:
+                if name in read_after_def and name not in imp_aliases and len(name) >= 4 and not name.startswith("_") and name not in _SHORT_SCRATCH:
                     problems.append(_diag("shared-name-reassigned", "state", rel, f"Shared variable `{name}` was read earlier and is reassigned here", cell=cell, chapter=ch, hint="Use a distinct name so re-running earlier cells stays deterministic"))
                 elif name not in defined_in: defined_in[name] = idx
-        for imp in cell_imports(cell):
+        for imp in cell_imps:
             if not imp.is_star: continue
             if known_exports and imp.module in known_exports: active_defs.update(known_exports[imp.module])
             else: star_imported = True
         active_defs.update(defs_per_cell[idx])
         eval_only_defs.difference_update(defs_per_cell[idx])
+    problems.extend(_undefined_exported_names(nb, rel, ch_map, defs_per_cell, reads_per_cell, eval_flags, known_exports))
     return problems
 
 # %% #61ed1c91
@@ -366,24 +423,24 @@ def _scan_refs(tree, is_test_scope, all_refs, test_refs, cls_members):
 # %% #7e08a2a5
 _MD_NB_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#\s]+\.ipynb)(?:#[^)]*)?\)")  # chkstyle: ignore - Reference collection and reachability are read together before the architecture example.
 
-def _collect_project_refs(g: ProjectGraph) -> tuple[set, set, dict]:
-    "Return `(all_code_refs, test_or_lesson_refs, class_members)` across notebooks and handwritten `.py`."
-    all_refs, test_refs, cls_members = set(), set(), defaultdict(set)
+def _collect_project_refs(g: ProjectGraph) -> tuple[dict, set, dict]:
+    "Return `(refs_by_node, test_or_lesson_refs, class_members)` across notebooks and handwritten `.py`."
+    refs_by_node, test_refs, cls_members = defaultdict(set), set(), defaultdict(set)
     for mod in g.modules.values():
-        p = Path(mod.abs_path)
+        p, node_refs = Path(mod.abs_path), refs_by_node[mod.id]
         if not p.is_file(): continue
         if p.suffix == ".ipynb":
             for cell in read_nb(p).cells:
                 if cell.get("cell_type") != "code": continue
                 tree, _ = parse_cell_ast(cell)
-                if tree is not None: _scan_refs(tree, not is_exported(cell), all_refs, test_refs, cls_members)
+                if tree is not None: _scan_refs(tree, not is_exported(cell), node_refs, test_refs, cls_members)
         elif p.suffix == ".py":
             try: tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
             except SyntaxError: continue
-            _scan_refs(tree, mod.role == "test", all_refs, test_refs, cls_members)
+            _scan_refs(tree, mod.role == "test", node_refs, test_refs, cls_members)
     for s in g.symbols.values():
         if s.kind == "patch" and s.receiver: cls_members[s.receiver].add(s.name)
-    return all_refs, test_refs, cls_members
+    return refs_by_node, test_refs, cls_members
 
 def _exercised_symbols(g: ProjectGraph, test_refs: set) -> set[str]:
     "Return symbol UIDs exercised directly in lessons/tests or transitively via resolved calls."
@@ -451,13 +508,25 @@ def _stale_doc_problems(g: ProjectGraph, root: Path, cls_members: dict) -> list[
     return problems
 
 # %% #52794615
-def _symbol_architecture_problems(g, all_refs, exercised):
-    problems = []
+_PASSIVE_DECORATORS = frozenset({"staticmethod", "classmethod", "property", "dataclass", "lru_cache", "cache",
+    "wraps", "overload", "contextmanager", "asynccontextmanager", "abstractmethod", "cached_property", "total_ordering"})
+
+def _is_registered(s) -> bool: return any(d.split(".")[-1] not in _PASSIVE_DECORATORS for d in s.decorators)
+
+def _symbol_architecture_problems(g, refs_by_node, exercised):
+    problems, importers_of, local_defs = [], defaultdict(set), defaultdict(set)
+    targeted = {e.dst for e in g.edges if e.kind != "docs_ref"}
+    for e in g.edges:
+        if e.kind == "imports": importers_of[e.dst].add(e.src)
+    for sym in g.symbols.values(): local_defs[sym.node_id].add(sym.name)
     for s in g.symbols.values():
         if not s.node_id.endswith(".ipynb") or not s.module: continue
-        if s.visibility in ("private", "exporti") and not s.name.startswith("__") and s.name not in all_refs:
-            problems.append(Diagnostic("dead-internal-export", "architecture", "warning", s.node_id,
-                f"Internal exported symbol `{s.qualname}` has no references anywhere in the project", s.cell_id, s.chapter, s.lineno, "Remove unused internal helper or inline it"))
+        if s.visibility in ("private", "exporti") and not s.name.startswith("__") and not _is_registered(s):
+            used = (s.uid in targeted or s.name in refs_by_node.get(s.node_id, ())
+                or any(s.name in refs_by_node.get(imp, ()) and s.name not in local_defs[imp] for imp in importers_of.get(s.node_id, ())))
+            if not used:
+                problems.append(Diagnostic("dead-internal-export", "architecture", "warning", s.node_id,
+                    f"Internal exported symbol `{s.qualname}` has no references anywhere in the project", s.cell_id, s.chapter, s.lineno, "Remove unused internal helper or inline it"))
         elif s.visibility == "public" and s.kind != "class" and s.uid not in exercised:
             problems.append(Diagnostic("untested-public-symbol", "architecture", "warning", s.node_id,
                 f"Public symbol `{s.qualname}` is not exercised in any notebook lesson or test file", s.cell_id, s.chapter, s.lineno, "Exercise the symbol in a chapter lesson or `tests/`"))
@@ -533,9 +602,9 @@ def _architecture_problems(g: ProjectGraph, root: Path, *, check_orphans: bool =
         if reason.startswith("layer inversion"):
             problems.append(_diag("layer-inversion", "architecture", src, reason, hint="Keep lower-numbered notebooks free of dependencies on higher-numbered ones"))
     if cfg: problems.extend(_boundary_problems(g, cfg))
-    all_refs, test_refs, cls_members = _collect_project_refs(g)
+    refs_by_node, test_refs, cls_members = _collect_project_refs(g)
     exercised = _exercised_symbols(g, test_refs)
-    problems.extend(_symbol_architecture_problems(g, all_refs, exercised))
+    problems.extend(_symbol_architecture_problems(g, refs_by_node, exercised))
     return problems + _stale_doc_problems(g, root, cls_members)
 
 # %% #3e10706d

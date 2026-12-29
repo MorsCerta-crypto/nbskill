@@ -14,9 +14,9 @@ from pathlib import Path
 
 from fastcore.nbio import read_nb
 
-from .core import (_delegates_target, _md_table, _patch_receiver, cell_defs, cell_export_kind, cell_export_module, cell_imports,
-    cell_source, chapters, handwritten_py_paths, is_exported, notebook_default_exp, notebook_export_targets, notebook_paths,
-    package_name, parse_cell_ast, project_root, track_usage)
+from .core import (_decorator_names, _delegates_target, _imports_from_node, _md_table, _patch_receiver, cell_defs, cell_export_kind,
+    cell_export_module, cell_imports, cell_source, chapters, handwritten_py_paths, is_exported, notebook_default_exp, notebook_export_targets,
+    notebook_paths, package_name, parse_cell_ast, project_root, track_usage)
 
 # %% #1d384705
 _BACKTICK_REF_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)`")  # chkstyle: ignore - Node records form one graph schema; the serialization lesson follows the complete schema.
@@ -59,6 +59,7 @@ class SymbolNode:
     receiver: str = ""
     bases: tuple[str, ...] = ()
     delegates_to: str = ""
+    decorators: tuple[str, ...] = ()
 
 # %% #86b0f475
 @dataclass(frozen=True)
@@ -87,6 +88,13 @@ class Community:
 # %% #490b6bf7
 def _mermaid_id(raw: str) -> str: return "n_" + re.sub(r"[^A-Za-z0-9_]", "_", raw)
 def _mermaid_lbl(s) -> str: return str(s).replace('"', "'")
+
+def _short_nb_labels(paths) -> dict[str, str]:
+    ps = list(dict.fromkeys(paths))
+    by_name = Counter(Path(p).name for p in ps)
+    lbls = {p: (f"{Path(p).parent.name}/{Path(p).name}" if by_name[Path(p).name] > 1 and Path(p).parent.name else Path(p).name) for p in ps}
+    by_lbl = Counter(lbls.values())
+    return {p: (p if by_lbl[v] > 1 else v) for p, v in lbls.items()}
 
 @dataclass
 class ProjectGraph:
@@ -148,7 +156,8 @@ def _graph_to_mermaid(g: ProjectGraph, level: str = "module", *, include_tests: 
                 lines.append(f"    c_{pair[0]} --> c_{pair[1]}")
         return "\n".join(lines)
     shown = {nid for nid, m in g.modules.items() if include_tests or m.role != "test"}
-    for nid in sorted(shown): lines.append(f'    {_mermaid_id(nid)}["{Path(nid).name} (L{g.modules[nid].layer})"]')
+    lbls = _short_nb_labels(sorted(shown))
+    for nid in sorted(shown): lines.append(f'    {_mermaid_id(nid)}["{lbls[nid]} (L{g.modules[nid].layer})"]')
     for e in g.edges:
         if e.kind != "imports" or e.src not in shown or e.dst not in shown or (e.src, e.dst) in seen: continue
         seen.add((e.src, e.dst))
@@ -212,23 +221,20 @@ def _extract_reexports(tree: ast.Module) -> set[str]:
 
 # %% #5f835d51
 def _py_defs_and_imports(tree: ast.Module):
-    defs, imps = [], []
+    defs = []
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             recv = _patch_receiver(node)
             kind = "patch" if recv else ("async_function" if isinstance(node, ast.AsyncFunctionDef) else "function")
-            defs.append((node.name, kind, node.lineno, recv, not node.name.startswith("_"), (), _delegates_target(node)))
+            defs.append((node.name, kind, node.lineno, recv, not node.name.startswith("_"), (), _delegates_target(node), _decorator_names(node)))
         elif isinstance(node, ast.ClassDef):
-            defs.append((node.name, "class", node.lineno, "", not node.name.startswith("_"), tuple(ast.unparse(b) for b in node.bases), _delegates_target(node)))
+            bases = tuple(ast.unparse(b) for b in node.bases)
+            defs.append((node.name, "class", node.lineno, "", not node.name.startswith("_"), bases, _delegates_target(node), _decorator_names(node)))
             for m in node.body:
                 if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    defs.append((m.name, "method", m.lineno, node.name, not m.name.startswith("_"), (), _delegates_target(m)))
-        elif isinstance(node, ast.Import):
-            for a in node.names: imps.append((a.name, a.name, a.asname or a.name.split(".", 1)[0], node.lineno, False))
-        elif isinstance(node, ast.ImportFrom):
-            mod = "." * node.level + (node.module or "")
-            for a in node.names: imps.append((mod, a.name, a.asname or a.name, node.lineno, a.name == "*"))
-    return defs, imps
+                    defs.append((m.name, "method", m.lineno, node.name, not m.name.startswith("_"), (), _delegates_target(m), _decorator_names(m)))
+    imps = [(i.module, i.name, i.alias, i.lineno, i.is_star) for n in ast.walk(tree) for i in _imports_from_node(n)]
+    return defs, sorted(imps, key=lambda x: (x[3], x[0], x[1]))
 
 def _ast_calls(tree: ast.Module) -> list:
     "Return `(enclosing_def, base_or_empty, name, lineno)` for every Call node."
@@ -354,7 +360,9 @@ def _compute_communities(g: ProjectGraph, nb_nodes: list[str], imp_adj: dict) ->
         name = Path(parent).name if len(parents) == 1 and parent not in (".", *_SOURCE_DIRS) else (g.modules[hub].title or Path(hub).stem)
         int_e = sum(1 for u in members for v in imp_adj.get(u, ()) if v in mset)
         ext_e = sum(1 for u in members for v in imp_adj.get(u, ()) if v not in mset)
-        key_syms = [s.qualname for s in g.symbols.values() if s.node_id in mset and s.visibility == "public"][:6]
+        rank = {n: i for i, n in enumerate(sorted(members, key=lambda n: (n != hub, -g.modules[n].in_degree, -g.modules[n].centrality, n)))}
+        pub_syms = (s for s in g.symbols.values() if s.node_id in mset and s.visibility == "public")
+        key_syms = [s.qualname for s in sorted(pub_syms, key=lambda s: (rank[s.node_id], s.lineno))][:6]
         comms.append(Community(new_id, name, sorted(members), hub, key_syms, int_e, ext_e))
     return comms
 
@@ -435,7 +443,7 @@ def _index_notebook_cells(g: ProjectGraph, rel: str, nb, ch_by_idx: dict, defaul
             qname = f"{d.receiver}.{d.name}" if d.receiver else d.name
             vis = _symbol_visibility(d, exp_kind)
             _add_symbol(g, SymbolNode(f"{rel}::{qname}", d.name, qname, d.kind, rel, exp_mod if exp_kind else "",
-                vis, ch, cid, d.lineno, d.receiver, d.bases, d.delegates_to))
+                vis, ch, cid, d.lineno, d.receiver, d.bases, d.delegates_to, d.decorators))
         _index_class_methods(g, rel, cell, exp_kind, ch, cid)
 
 def _index_notebooks(g: ProjectGraph, root: Path, nb_files: list[Path], pkg: str | None = None) -> dict:
@@ -467,9 +475,9 @@ def _index_py_files(g: ProjectGraph, root: Path, py_files: list[Path], pkg: str 
         if mod: g.mod_to_nodes.setdefault(mod, []).append(rel)
         defs, imps = _py_defs_and_imports(tree)
         raw_pys[rel] = (tree, mod, role, imps)
-        for nm, kind, ln, recv, _, bases, dlg in defs:
+        for nm, kind, ln, recv, _, bases, dlg, decs in defs:
             qname = f"{recv}.{nm}" if recv else nm
-            _add_symbol(g, SymbolNode(f"{rel}::{qname}", nm, qname, kind, rel, "" if kind == "method" else mod, "py", "", "", ln, recv, bases, dlg))
+            _add_symbol(g, SymbolNode(f"{rel}::{qname}", nm, qname, kind, rel, "" if kind == "method" else mod, "py", "", "", ln, recv, bases, dlg, decs))
     return raw_pys
 
 # %% #de323f9f
@@ -516,7 +524,8 @@ def _emit_calls(g: ProjectGraph, rel: str, tree, bindings: dict, mod_aliases: di
             for uid in g.mod_exports[mod_aliases[base]][nm]: add_edge(src_key, uid, ekind, "resolved", rel, cid, ch, ln)
         elif nm in by_name and (nm in patch_names or nm not in _COMMON_ATTRS):
             for uid in by_name[nm]:
-                if g.symbols[uid].node_id != rel or g.symbols[uid].cell_id != cid: add_edge(src_key, uid, ekind, "ambiguous", rel, cid, ch, ln)
+                sym = g.symbols[uid]
+                if (sym.node_id != rel or sym.cell_id != cid) and (sym.visibility != "lesson" or sym.node_id == rel): add_edge(src_key, uid, ekind, "ambiguous", rel, cid, ch, ln)
 
 # %% #755db3ca
 def _symbol_type_edges(s, bindings: dict, by_class: dict, by_name: dict, add_edge):
@@ -548,13 +557,14 @@ def _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, add_
         if tree is None: continue
         exp = is_exported(cell)
         cur_mod = _qual_mod(pkg, cell_export_module(cell, default_exp) or default_exp or "")
-        imps = [(i.module, i.name, i.alias, i.lineno, i.is_star) for i in cell_imports(cell)]
+        imps = [(i.module, i.name, i.alias, i.lineno, i.is_star) for i in cell_imports(cell, include_lazy=True)]
         _bind_imports(g, rel, imps, cur_mod, cid, ch, exp, bindings, mod_aliases, imp_adj, add_edge)
         cell_syms = [s for s in g.symbols.values() if s.node_id == rel and s.cell_id == cid]
         _emit_calls(g, rel, tree, bindings, mod_aliases, {s.name: s.uid for s in cell_syms if s.kind != "method"}, cid, ch, not exp, by_name, patch_names, add_edge)
         _emit_type_edges(cell_syms, bindings, by_class, by_name, add_edge)
     for ref, cid, ch in g.doc_refs.get(rel, ()):
-        for uid in by_name.get(ref.split(".")[-1], ()): add_edge(rel, uid, "docs_ref", "exact", rel, cid, ch, 0)
+        for uid in by_name.get(ref.split(".")[-1], ()):
+            if g.symbols[uid].visibility != "lesson" or g.symbols[uid].node_id == rel: add_edge(rel, uid, "docs_ref", "exact", rel, cid, ch, 0)
 
 # %% #a0a5ce5d
 def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
@@ -619,9 +629,10 @@ def _community_lines(communities):
     shown = multi[:10] if multi else communities[:10]
     solo = len(communities) - len(multi)
     lines.append(f"\nSubsystem Communities ({len(shown)} shown{f', {solo} standalone' if multi and solo else ''}):")
+    lbls = _short_nb_labels([n for cm in communities for n in cm.nodes])
     for cm in shown:
         syms = f" | key: {', '.join(cm.key_symbols[:4])}" if cm.key_symbols else ""
-        lines.append(f"  - [{cm.id}] {cm.name} ({len(cm.nodes)} nbs, hub={Path(cm.hub).name}){syms}")
+        lines.append(f"  - [{cm.id}] {cm.name} ({len(cm.nodes)} nbs, hub={lbls.get(cm.hub, Path(cm.hub).name)}){syms}")
     return lines
 
 # %% #16c7e703
@@ -654,8 +665,9 @@ class ArchReport:
         if self.communities: lines.extend(_community_lines(self.communities))
         if self.layers:
             lines.append("\nDependency Layers (foundation -> top):")
+            lbls = _short_nb_labels([n for lvl in sorted(self.layers) for n in self.layers[lvl]])
             for lvl in sorted(self.layers):
-                names = [Path(n).name for n in self.layers[lvl]]
+                names = [lbls[n] for n in self.layers[lvl]]
                 lines.append(f"  L{lvl}: " + ", ".join(names[:8]) + (f", ... (+{len(names)-8})" if len(names) > 8 else ""))
         if self.unexported: lines.append(f"\nUnexported notebooks ({len(self.unexported)}): " + ", ".join(self.unexported[:8]) + (f", ... (+{len(self.unexported)-8})" if len(self.unexported) > 8 else ""))
         if self.surprising: lines += [f"\nSurprising Connections ({len(self.surprising)}):", *(f"  - {a} -> {b}: {r}" for a, b, r in self.surprising[:10])]
@@ -819,7 +831,8 @@ def impact(
     seed_nbs = {g.symbols[s].node_id if s in g.symbols else s for s in seeds if (g.symbols[s].node_id if s in g.symbols else s).endswith(".ipynb")}
     nbs = sorted(seed_nbs | {h.path for h in hits if h.path.endswith(".ipynb")})
     hand, tests = sorted({h.path for h in hits if h.role in ("handwritten_py", "script")}), sorted({h.path for h in hits if h.role == "test"})
-    cmds = ([f"ship-test --file-re '({'|'.join(re.escape(Path(n).name) for n in nbs)})'"] if nbs else []) + (["pytest -q " + " ".join(tests[:10])] if tests else [])
+    nb_lbls = _short_nb_labels(nbs)
+    cmds = ([f"ship-test --file-re '({'|'.join(re.escape(nb_lbls[n]) for n in nbs)})'"] if nbs else []) + (["pytest -q " + " ".join(tests[:10])] if tests else [])
     return ImpactReport(target, sorted(seeds), hits, nbs, hand, tests, cmds)
 
 # %% #885592a6

@@ -105,6 +105,7 @@ class DefInfo:
     bases: tuple[str, ...] = ()  # Base class names for `class` definitions
     delegates_to: str = ""  # Target callable from `@delegates(...)`
     export_kind: str = ""  # 'export', 'exports', 'exporti', or ''
+    decorators: tuple[str, ...] = ()  # Decorator names (e.g. 'patch', 'register_job')
 
 @dataclass(frozen=True)
 class ImportInfo:
@@ -114,6 +115,7 @@ class ImportInfo:
     alias: str
     lineno: int
     is_star: bool = False
+    is_lazy: bool = False  # True for imports nested inside functions, classes, or blocks
 
 # %% #3aeb578f
 def clean_python_source(src: str) -> str | None:
@@ -167,6 +169,9 @@ def _delegates_target(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDe
     return ""
 
 # %% #faeb3041
+def _decorator_names(node) -> tuple[str, ...]:
+    return tuple(ast.unparse(d.func if isinstance(d, ast.Call) else d) for d in node.decorator_list)
+
 def cell_defs(cell) -> list[DefInfo]:
     "Return top-level function, class, and `@patch` definitions in `cell`."
     tree, _ = parse_cell_ast(cell)
@@ -178,26 +183,30 @@ def cell_defs(cell) -> list[DefInfo]:
             recv = _patch_receiver(node)
             kind = "patch" if recv else ("async_function" if isinstance(node, ast.AsyncFunctionDef) else "function")
             defs.append(DefInfo(node.name, kind, node.lineno, node.end_lineno or node.lineno,
-                recv, not node.name.startswith("_"), (), _delegates_target(node), exp_kind))
+                recv, not node.name.startswith("_"), (), _delegates_target(node), exp_kind, _decorator_names(node)))
         elif isinstance(node, ast.ClassDef):
             bases = tuple(ast.unparse(b) for b in node.bases)
             defs.append(DefInfo(node.name, "class", node.lineno, node.end_lineno or node.lineno,
-                "", not node.name.startswith("_"), bases, _delegates_target(node), exp_kind))
+                "", not node.name.startswith("_"), bases, _delegates_target(node), exp_kind, _decorator_names(node)))
     return defs
 
 # %% #c9764e5e
-def cell_imports(cell) -> list[ImportInfo]:
-    "Return top-level import bindings in `cell`."
+def _imports_from_node(node, is_lazy: bool = False) -> list[ImportInfo]:
+    if isinstance(node, ast.Import):
+        return [ImportInfo(a.name, a.name, a.asname or a.name.split(".", 1)[0], node.lineno, False, is_lazy) for a in node.names]
+    if isinstance(node, ast.ImportFrom):
+        mod = "." * node.level + (node.module or "")
+        return [ImportInfo(mod, a.name, a.asname or a.name, node.lineno, a.name == "*", is_lazy) for a in node.names]
+    return []
+
+def cell_imports(cell, *, include_lazy: bool = False) -> list[ImportInfo]:
+    "Return top-level import bindings in `cell`, optionally including nested lazy imports (`is_lazy=True`)."
     tree, _ = parse_cell_ast(cell)
     if tree is None: return []
-    items = []
-    for node in tree.body:
-        if isinstance(node, ast.Import):
-            for a in node.names: items.append(ImportInfo(a.name, a.name, a.asname or a.name.split(".", 1)[0], node.lineno))
-        elif isinstance(node, ast.ImportFrom):
-            mod = "." * node.level + (node.module or "")
-            for a in node.names: items.append(ImportInfo(mod, a.name, a.asname or a.name, node.lineno, a.name == "*"))
-    return items
+    top_nodes = {id(n) for n in tree.body}
+    nodes = ast.walk(tree) if include_lazy else tree.body
+    items = [imp for n in nodes for imp in _imports_from_node(n, id(n) not in top_nodes)]
+    return sorted(items, key=lambda i: (i.lineno, i.module, i.name)) if include_lazy else items
 
 # %% #4ded6eed
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")

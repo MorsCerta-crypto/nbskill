@@ -27,8 +27,9 @@ def test_py_to_nb_and_py_dir_to_nbs_use_ship_dir_and_layers(tmp_path):
 
 def test_public_pyskill_surface():
     expected = {"create_nb", "py_to_nb", "py_dir_to_nbs", "edit_nb", "exec_nb", "exec_nbs", "nb_orient", "verify_nb", "nb_arch",
-        "impact", "trace_path", "nb_map", "generated_owner", "chapter_context", "symbol_context", "search_nb", "review_nb",
-        "diff_nb", "notebook_state", "cell_semantics", "tidy_nb", "tidy_nbs", "narrative_plan", "narrative_skip_list"}
+        "impact", "trace_path", "nb_map", "nb_outline", "nb_surface", "generated_owner", "chapter_context", "symbol_context",
+        "search_nb", "review_nb", "diff_nb", "notebook_state", "cell_semantics", "tidy_nb", "tidy_nbs", "narrative_plan",
+        "narrative_skip_list"}
     assert set(nbs.__all__) == expected
 
 
@@ -597,3 +598,51 @@ def test_phase1_worktree_tst_flags_batch_lnhash_and_combos(tmp_path, monkeypatch
     ]), bad_nb)
     codes = {d.code for d in nbs.review_nb(bad_nb, include_style=False, include_arch=False).diagnostics}
     assert {"unknown-tst-flag", "flag-cell-dependency"} <= codes
+
+
+def test_phase2_outline_surface_reexports_layers_and_multi_repo(tmp_path):
+    r1, r2 = tmp_path / "lib", tmp_path / "app"
+    for d in (r1 / "nbs", r1 / "mylib", r1 / "migrations", r1 / "tests", r2 / "ship"): d.mkdir(parents=True)
+    (r1 / "pyproject.toml").write_text('[project]\nname = "mylib"\n[project.scripts]\nmycli = "mylib.cli:main"\n[tool.fastship]\nship_path = "nbs"\ntst_flags = "db"\n')
+    (r1 / "migrations/001.sql").write_text("CREATE TABLE IF NOT EXISTS invoices (id INT);\n")
+    write_nb(new_nb([
+        mk_cell("#| default_exp core"), mk_cell("# Core", "markdown"), mk_cell("## Base", "markdown"),
+        mk_cell("Base helper.", "markdown"),
+        mk_cell("#| export\ndef _priv(v): return v\ndef compute(x: int) -> int:\n    'Double x.'\n    return _priv(x) * 2"),
+    ]), r1 / "nbs/core.ipynb")
+    write_nb(new_nb([
+        mk_cell("#| default_exp routes"), mk_cell("# Routes", "markdown"), mk_cell("## API", "markdown"),
+        mk_cell("Web routes.", "markdown"),
+        mk_cell("#| export\nimport os\nfrom mylib import compute\ndef register(app):\n    @app.get('/calc')\n    def calc(): return compute(int(os.getenv('SCALE', '1')))"),
+    ]), r1 / "nbs/routes.ipynb")
+    (r1 / "mylib/__init__.py").write_text("from .core import *\n")
+    (r1 / "tests/test_api.py").write_text("from mylib import compute\nassert compute(3) == 6\n")
+
+    (r2 / "pyproject.toml").write_text('[project]\nname = "myapp"\n')
+    write_nb(new_nb([
+        mk_cell("#| default_exp main"), mk_cell("# Main", "markdown"), mk_cell("## Run", "markdown"),
+        mk_cell("Calls `compute`.", "markdown"),
+        mk_cell("#| export\nfrom mylib import compute\ndef run_all(): return compute(5)"),
+    ]), r2 / "ship/00_main.ipynb")
+
+    # Private symbols in nb_map & nb_outline with lnhash
+    m_pub = nbs.nb_map(r1 / "nbs/core.ipynb")
+    m_all = nbs.nb_map(r1 / "nbs/core.ipynb", include_private=True)
+    assert "_priv" not in m_pub.notebooks[0].chapters[0].defs and "_priv" in m_all.notebooks[0].chapters[0].defs
+    out = nbs.nb_outline(r1 / "nbs/core.ipynb")
+    assert len(out.items) == 2 and all(it.lnhash for it in out.items)
+
+    # Runtime surface & nb_orient integration
+    surf = nbs.nb_surface(r1)
+    assert any("/calc" in r for r in surf.routes) and "SCALE" in surf.env_vars and "invoices" in surf.sql_tables and "mycli" in surf.scripts
+    ori = nbs.nb_orient(r1)
+    assert "## Surface" in str(ori) and "/calc" in str(ori)
+
+    # __init__.py star re-export resolution, ship_src_dir, convention layers, and multi-repo symbol_context
+    g = nb_graph(r1)
+    assert "compute" in g.mod_exports.get("mylib", {})
+    assert any(e.kind == "tests" and e.confidence == "resolved" and e.path == "tests/test_api.py" for e in g.edges)
+    arch = nbs.nb_arch(r1)
+    assert arch.suggested_layers == ["core", "routes"]
+    ctx = nbs.symbol_context("compute", scope=[r1, r2])
+    assert any("00_main.ipynb" in c.path for c in ctx.callers)

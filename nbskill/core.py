@@ -8,9 +8,9 @@ __all__ = ['cell_source', 'source_hash', 'find_cell_idx', 'cell_directives', 'di
            'is_eval_false', 'DefInfo', 'ImportInfo', 'clean_python_source', 'parse_cell_ast', 'cell_defs',
            'cell_imports', 'Chapter', 'heading_info', 'parse_cells', 'chapters', 'nb_title_subtitle',
            'chapter_index_map', 'usage_log_path', 'track_usage', 'notebook_paths', 'project_root', 'package_name',
-           'rel_path', 'notebook_cache', 'read_nb_cached', 'source_lnhash', 'tst_flags_for', 'cell_eval_eligible',
-           'is_generated_py', 'generated_owner_ref', 'generated_owner', 'notebook_default_exp', 'exported_py_path',
-           'notebook_export_targets', 'generated_py_paths', 'handwritten_py_paths']
+           'rel_path', 'source_dirs', 'notebook_cache', 'read_nb_cached', 'source_lnhash', 'tst_flags_for',
+           'cell_eval_eligible', 'is_generated_py', 'generated_owner_ref', 'generated_owner', 'notebook_default_exp',
+           'exported_py_path', 'notebook_export_targets', 'generated_py_paths', 'handwritten_py_paths']
 
 # %% #8315ec5f
 import ast, hashlib, inspect, json, os, re, time, tomllib, warnings
@@ -275,12 +275,12 @@ def parse_cells(text: str) -> list:
     return blocks
 
 # %% #495679a1
-def chapters(nb) -> list[Chapter]:
+def chapters(nb, *, include_private: bool = False) -> list[Chapter]:
     "Split `nb` into H2 chapters, keeping leading cells before the first H2 in `Notebook head`."
     cells = list(nb.cells)
     starts = [(i, h[1]) for i, c in enumerate(cells) if (h := heading_info(c)) and h[0] == 2]
     if not starts:
-        defs = [d.name for c in cells if is_exported(c) for d in cell_defs(c) if d.is_public]
+        defs = [d.name for c in cells if is_exported(c) for d in cell_defs(c) if include_private or d.is_public]
         return [Chapter("Notebook", 1, 0, len(cells), cells, defs)]
     spans = [("Notebook head", 1, 0, starts[0][0])] if starts[0][0] > 0 else []
     for pos, (idx, title) in enumerate(starts):
@@ -289,7 +289,7 @@ def chapters(nb) -> list[Chapter]:
     out = []
     for title, lvl, s, e in spans:
         chunk = cells[s:e]
-        defs = [d.name for c in chunk if is_exported(c) for d in cell_defs(c) if d.is_public]
+        defs = [d.name for c in chunk if is_exported(c) for d in cell_defs(c) if include_private or d.is_public]
         out.append(Chapter(title, lvl, s, e, chunk, defs))
     return out
 
@@ -423,11 +423,21 @@ def package_name(path: str | Path = ".") -> str | None:
     pkg = fs_cfg.get("lib_path") or fs_cfg.get("lib-path") or fs_cfg.get("package") or cfg.get("project", {}).get("name", "").replace("-", "_")
     return pkg or None
 
+
 # %% #1fb0e2ed
 def rel_path(path: str | Path, root: str | Path) -> str:
     "Return `path` relative to `root` as a POSIX string, falling back to `str(path)`."
     try: return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
     except ValueError: return str(path)
+
+def source_dirs(root: Path) -> tuple[str, ...]:
+    "Return configured Fastship notebook source directory names relative to `root`."
+    try:
+        src = Path(__import__("fastship.config", fromlist=["ship_src_dir"]).ship_src_dir(root)).resolve()
+        rel = src.relative_to(root.resolve()).as_posix()
+        if rel and rel != ".": return (rel, "ship") if rel != "ship" else ("ship",)
+    except (ImportError, ValueError, OSError): return ("ship", "nbs")
+    return ("ship", "nbs")
 
 # %% #c2746030
 @contextmanager
@@ -470,6 +480,7 @@ def tst_flags_for(path: str | Path) -> frozenset[str]:
     try: raw = __import__("fastship.config", fromlist=["get_config"]).get_config(project_root(path)).tst_flags or ""
     except Exception: return frozenset()
     return frozenset(raw.split() if isinstance(raw, str) else raw)
+
 
 def cell_eval_eligible(cell, default_eval: bool = True, skip_flags: frozenset[str] = frozenset(), force_flags: frozenset[str] = frozenset()) -> bool:
     "True when `cell` runs under Fastship `eval` and `tst_flags` rules."

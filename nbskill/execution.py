@@ -285,13 +285,18 @@ def exec_nbs(
 # %% #d20d4590
 @dataclass
 class OrientReport:
-    "Single-call repository orientation combining architecture, brief map, and review summary."
+    "Single-call repository orientation combining architecture, runtime surface, brief map, and review summary."
     path: str
     arch: Any
     map: Any
     review: Any
+    surface: Any = None
 
-    def __str__(self) -> str: return f"{self.arch}\n\n## Notebooks\n{self.map}\n\n## Review\n{self.review.summary()}"
+    def __str__(self) -> str:
+        parts = [str(self.arch)]
+        if self.surface and getattr(self.surface, "non_empty", False): parts.append(f"## Surface\n{self.surface}")
+        parts += [f"## Notebooks\n{self.map}", f"## Review\n{self.review.summary()}"]
+        return "\n\n".join(parts)
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
 @track_usage
@@ -303,12 +308,12 @@ def nb_orient(
     include_style: bool = False,  # Include `chkstyle` findings in the orientation review summary
     since: str | None = None,  # Limit active review findings to changes since this Git ref
 ) -> OrientReport:
-    "Orient on a project in one cached pass: architecture, brief notebook map, and review summary."
-    from nbskill.context import nb_map
+    "Orient on a project in one cached pass: architecture, runtime surface, brief map, and review summary."
+    from nbskill.context import nb_map, nb_surface
     from nbskill.graph import nb_arch
     from nbskill.review import review_nb
     return OrientReport(str(path), nb_arch(path, include_py=include_py), nb_map(path, brief=True),
-        review_nb(path, include_style=include_style, since=since))
+        review_nb(path, include_style=include_style, since=since), nb_surface(path))
 
 # %% #cfd4e749
 @dataclass

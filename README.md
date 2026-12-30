@@ -42,35 +42,38 @@ assert project_map.notebooks and arch.counts["library"] and report.ok
 arch
 ```
 
-**Architecture** `nbskill` — 8 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 396 symbols, 1438 edges
+**Architecture** `nbskill` — 9 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 416 symbols, 1487 edges
 
 | Module | Layer | In | Out | Title |
 |--- |--- |--- |--- |--- |
-| `ship/00_core.ipynb` | L0 | 9 | 0 | Core |
+| `ship/00_core.ipynb` | L0 | 10 | 0 | Core |
+| `ship/02_graph.ipynb` | L2 | 7 | 2 | Project graph |
 | `ship/01_state.ipynb` | L1 | 6 | 1 | State and diffs |
-| `ship/02_graph.ipynb` | L1 | 6 | 1 | Project graph |
-| `ship/03_context.ipynb` | L2 | 3 | 3 | Context search |
-| `ship/04_review.ipynb` | L3 | 3 | 4 | Structural and style review |
-| `ship/04_execution.ipynb` | L4 | 2 | 5 | Executing notebooks |
-| `nbskill/__init__.py` | L0 | 1 | 0 | **init** |
-| `ship/05_work.ipynb` | L5 | 1 | 4 | Creating, editing, and executing notebooks |
+| `ship/04_review.ipynb` | L4 | 4 | 4 | Structural and style review |
+| `ship/03_context.ipynb` | L3 | 3 | 3 | Context search |
+| `ship/04_execution.ipynb` | L5 | 2 | 5 | Executing notebooks |
+| `ship/02a_graph_core.ipynb` | L1 | 1 | 1 | Graph model and builder |
+| `ship/05_work.ipynb` | L6 | 1 | 4 | Creating, editing, and executing notebooks |
 
 ```mermaid
 flowchart LR
     n_nbskill___init___py["__init__.py (L0)"]
-    n_nbskill_skill_py["skill.py (L6)"]
-    n_scripts_eval_nbskill_py["eval_nbskill.py (L5)"]
+    n_nbskill_skill_py["skill.py (L7)"]
+    n_scripts_eval_nbskill_py["eval_nbskill.py (L6)"]
     n_ship_00_core_ipynb["00_core.ipynb (L0)"]
     n_ship_01_state_ipynb["01_state.ipynb (L1)"]
-    n_ship_02_graph_ipynb["02_graph.ipynb (L1)"]
-    n_ship_03_context_ipynb["03_context.ipynb (L2)"]
-    n_ship_04_execution_ipynb["04_execution.ipynb (L4)"]
-    n_ship_04_review_ipynb["04_review.ipynb (L3)"]
-    n_ship_05_work_ipynb["05_work.ipynb (L5)"]
-    n_ship_06_tidy_ipynb["06_tidy.ipynb (L4)"]
+    n_ship_02_graph_ipynb["02_graph.ipynb (L2)"]
+    n_ship_02a_graph_core_ipynb["02a_graph_core.ipynb (L1)"]
+    n_ship_03_context_ipynb["03_context.ipynb (L3)"]
+    n_ship_04_execution_ipynb["04_execution.ipynb (L5)"]
+    n_ship_04_review_ipynb["04_review.ipynb (L4)"]
+    n_ship_05_work_ipynb["05_work.ipynb (L6)"]
+    n_ship_06_tidy_ipynb["06_tidy.ipynb (L5)"]
     n_ship_index_ipynb["index.ipynb (L0)"]
     n_ship_01_state_ipynb --> n_ship_00_core_ipynb
+    n_ship_02_graph_ipynb --> n_ship_02a_graph_core_ipynb
     n_ship_02_graph_ipynb --> n_ship_00_core_ipynb
+    n_ship_02a_graph_core_ipynb --> n_ship_00_core_ipynb
     n_ship_03_context_ipynb --> n_ship_00_core_ipynb
     n_ship_03_context_ipynb --> n_ship_02_graph_ipynb
     n_ship_03_context_ipynb --> n_ship_01_state_ipynb
@@ -100,7 +103,8 @@ flowchart LR
     n_nbskill_skill_py --> n_ship_01_state_ipynb
     n_nbskill_skill_py --> n_ship_06_tidy_ipynb
     n_nbskill_skill_py --> n_ship_05_work_ipynb
-    n_scripts_eval_nbskill_py --> n_nbskill___init___py
+    n_scripts_eval_nbskill_py --> n_ship_02_graph_ipynb
+    n_scripts_eval_nbskill_py --> n_ship_04_review_ipynb
     n_scripts_eval_nbskill_py --> n_ship_00_core_ipynb
     n_scripts_eval_nbskill_py --> n_ship_04_execution_ipynb
 ```
@@ -131,13 +135,13 @@ flowchart LR
 | `narrative_plan(path)` | List `long-implementation-run` cuts, `after-prose` and hidden-test quick wins, and `tests/` seeds |
 | `narrative_skip_list(root=".")` | Return sorted relative notebook paths still triggering `chkstyle` narrative rules |
 
-For raw graph serialization (`.to_mermaid()`, `.to_json()`), import [`nb_graph`](https://MorsCerta-crypto.github.io/nbskill/graph.html#nb_graph) from `nbskill.graph`; for in-memory Python-to-cells conversion, import [`py_to_cells`](https://MorsCerta-crypto.github.io/nbskill/work.html#py_to_cells) from `nbskill.work`.
+For raw graph serialization (`.to_mermaid()`, `.to_json()`), import `nb_graph` from `nbskill.graph`; for in-memory Python-to-cells conversion, import [`py_to_cells`](https://MorsCerta-crypto.github.io/nbskill/work.html#py_to_cells) from `nbskill.work`.
 
 ## Notebooks
 
 - `00_core.ipynb`: cell directives, Fastship export metadata, AST definitions/imports, H2 chapters, and [`generated_owner`](https://MorsCerta-crypto.github.io/nbskill/core.html#generated_owner).
 - `01_state.ipynb`: execution freshness, downstream staleness, and [`diff_nb`](https://MorsCerta-crypto.github.io/nbskill/state.html#diff_nb).
-- `02_graph.ipynb`: hybrid [`ProjectGraph`](https://MorsCerta-crypto.github.io/nbskill/graph.html#projectgraph), [`nb_arch`](https://MorsCerta-crypto.github.io/nbskill/graph.html#nb_arch), [`impact`](https://MorsCerta-crypto.github.io/nbskill/graph.html#impact), and [`trace_path`](https://MorsCerta-crypto.github.io/nbskill/graph.html#trace_path).
+- `02_graph.ipynb`: hybrid `ProjectGraph`, [`nb_arch`](https://MorsCerta-crypto.github.io/nbskill/graph.html#nb_arch), [`impact`](https://MorsCerta-crypto.github.io/nbskill/graph.html#impact), and [`trace_path`](https://MorsCerta-crypto.github.io/nbskill/graph.html#trace_path).
 - `03_context.ipynb`: [`nb_map`](https://MorsCerta-crypto.github.io/nbskill/context.html#nb_map), [`chapter_context`](https://MorsCerta-crypto.github.io/nbskill/context.html#chapter_context), semantic roles and relationships, graph-backed [`symbol_context`](https://MorsCerta-crypto.github.io/nbskill/context.html#symbol_context), and [`search_nb`](https://MorsCerta-crypto.github.io/nbskill/context.html#search_nb).
 - `04_review.ipynb`: structural, state, narrative, architecture, hide-balance, and `chkstyle` diagnostics.
 - `04_execution.ipynb`: scoped execution, saved outputs, and Fastship participation rules.

@@ -22,11 +22,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: AnswerDotAI/workflows/ship-ci@master
-        env:
-          UV_INDEX_EASE_PASSWORD: ${{ secrets.EASE_PYPI_PASSWORD }}
         with:
           skip-checkout: 'true'
           fastship: ''
-          install: bash .github/install.sh
-      - name: Build Fastship documentation
-        run: .venv/bin/ship-docs --strict
+          install: |
+            uv sync --locked
+            echo "$PWD/.venv/bin" >> "$GITHUB_PATH"

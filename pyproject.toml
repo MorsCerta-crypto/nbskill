@@ -16,16 +16,16 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = [
-    "execnb>=0.4.1",
-    "exhash>=0.4.28",
+    "execnb>=0.4.5",
+    "exhash>=0.5.6",
     "fastaistyle>=0.0.36",
-    "fastcore>=2.3.20",
-    "fastship>=0.1.32",
-    "pyskills>=0.0.45",
+    "fastcore>=2.3.47",
+    "fastship>=0.1.54",
+    "pyskills>=0.0.59",
 ]
 
 [project.optional-dependencies]
-types = ["codeskill>=0.0.2"]
+types = ["codeskill>=0.0.3"]
 
 [project.urls]
 Repository = "https://github.com/MorsCerta-crypto/nbskill"
@@ -69,7 +69,7 @@ nav-links = [
 
 [dependency-groups]
 dev = [
-    "codeskill>=0.0.2",
+    "codeskill>=0.0.3",
     "ipykernel>=7.4.0",
     "jupyter>=1.1.1",
     "pre-commit>=4.7.0",

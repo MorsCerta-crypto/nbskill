@@ -42,31 +42,31 @@ assert project_map.notebooks and arch.counts["library"] and report.ok
 arch
 ```
 
-**Architecture** `nbskill` — 8 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 374 symbols, 1363 edges
+**Architecture** `nbskill` — 8 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 396 symbols, 1438 edges
 
 | Module | Layer | In | Out | Title |
 |--- |--- |--- |--- |--- |
 | `ship/00_core.ipynb` | L0 | 9 | 0 | Core |
 | `ship/01_state.ipynb` | L1 | 6 | 1 | State and diffs |
-| `ship/02_graph.ipynb` | L1 | 5 | 1 | Project graph |
-| `ship/04_execution.ipynb` | L2 | 2 | 2 | Executing notebooks |
-| `ship/03_context.ipynb` | L2 | 2 | 3 | Context search |
-| `ship/04_review.ipynb` | L3 | 2 | 4 | Structural and style review |
+| `ship/02_graph.ipynb` | L1 | 6 | 1 | Project graph |
+| `ship/03_context.ipynb` | L2 | 3 | 3 | Context search |
+| `ship/04_review.ipynb` | L3 | 3 | 4 | Structural and style review |
+| `ship/04_execution.ipynb` | L4 | 2 | 5 | Executing notebooks |
 | `nbskill/__init__.py` | L0 | 1 | 0 | **init** |
-| `ship/05_work.ipynb` | L3 | 1 | 4 | Creating, editing, and executing notebooks |
+| `ship/05_work.ipynb` | L5 | 1 | 4 | Creating, editing, and executing notebooks |
 
 ```mermaid
 flowchart LR
     n_nbskill___init___py["__init__.py (L0)"]
-    n_nbskill_skill_py["skill.py (L5)"]
-    n_scripts_eval_nbskill_py["eval_nbskill.py (L3)"]
+    n_nbskill_skill_py["skill.py (L6)"]
+    n_scripts_eval_nbskill_py["eval_nbskill.py (L5)"]
     n_ship_00_core_ipynb["00_core.ipynb (L0)"]
     n_ship_01_state_ipynb["01_state.ipynb (L1)"]
     n_ship_02_graph_ipynb["02_graph.ipynb (L1)"]
     n_ship_03_context_ipynb["03_context.ipynb (L2)"]
-    n_ship_04_execution_ipynb["04_execution.ipynb (L2)"]
+    n_ship_04_execution_ipynb["04_execution.ipynb (L4)"]
     n_ship_04_review_ipynb["04_review.ipynb (L3)"]
-    n_ship_05_work_ipynb["05_work.ipynb (L3)"]
+    n_ship_05_work_ipynb["05_work.ipynb (L5)"]
     n_ship_06_tidy_ipynb["06_tidy.ipynb (L4)"]
     n_ship_index_ipynb["index.ipynb (L0)"]
     n_ship_01_state_ipynb --> n_ship_00_core_ipynb
@@ -77,14 +77,17 @@ flowchart LR
     n_ship_04_execution_ipynb --> n_ship_00_core_ipynb
     n_ship_04_execution_ipynb --> n_ship_01_state_ipynb
     n_ship_04_execution_ipynb --> n_ship_05_work_ipynb
+    n_ship_04_execution_ipynb --> n_ship_03_context_ipynb
+    n_ship_04_execution_ipynb --> n_ship_02_graph_ipynb
+    n_ship_04_execution_ipynb --> n_ship_04_review_ipynb
     n_ship_04_review_ipynb --> n_ship_03_context_ipynb
     n_ship_04_review_ipynb --> n_ship_00_core_ipynb
     n_ship_04_review_ipynb --> n_ship_02_graph_ipynb
     n_ship_04_review_ipynb --> n_ship_01_state_ipynb
     n_ship_05_work_ipynb --> n_ship_00_core_ipynb
+    n_ship_05_work_ipynb --> n_ship_04_execution_ipynb
     n_ship_05_work_ipynb --> n_ship_02_graph_ipynb
     n_ship_05_work_ipynb --> n_ship_01_state_ipynb
-    n_ship_05_work_ipynb --> n_ship_04_execution_ipynb
     n_ship_06_tidy_ipynb --> n_ship_00_core_ipynb
     n_ship_06_tidy_ipynb --> n_ship_02_graph_ipynb
     n_ship_06_tidy_ipynb --> n_ship_04_review_ipynb

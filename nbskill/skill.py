@@ -56,9 +56,10 @@ with TemporaryDirectory() as tmp:
 res_run
 ```"""
 
-__all__ = ['create_nb', 'py_to_nb', 'py_dir_to_nbs', 'edit_nb', 'exec_nb', 'exec_nbs', 'nb_arch', 'impact', 'trace_path', 'nb_map',
-           'generated_owner', 'chapter_context', 'symbol_context', 'search_nb', 'review_nb', 'diff_nb',
-           'notebook_state', 'cell_semantics', 'tidy_nb', 'tidy_nbs', 'narrative_plan', 'narrative_skip_list']
+__all__ = ['create_nb', 'py_to_nb', 'py_dir_to_nbs', 'edit_nb', 'exec_nb', 'exec_nbs', 'nb_orient', 'verify_nb',
+           'nb_arch', 'impact', 'trace_path', 'nb_map', 'generated_owner', 'chapter_context', 'symbol_context',
+           'search_nb', 'review_nb', 'diff_nb', 'notebook_state', 'cell_semantics', 'tidy_nb', 'tidy_nbs',
+           'narrative_plan', 'narrative_skip_list']
 
 from .context import cell_semantics, chapter_context, nb_map, search_nb, symbol_context
 from .core import generated_owner
@@ -66,4 +67,4 @@ from .graph import impact, nb_arch, trace_path
 from .review import review_nb
 from .state import diff_nb, notebook_state
 from .tidy import narrative_plan, narrative_skip_list, tidy_nb, tidy_nbs
-from .work import create_nb, edit_nb, exec_nb, exec_nbs, py_dir_to_nbs, py_to_nb
+from .work import create_nb, edit_nb, exec_nb, exec_nbs, nb_orient, py_dir_to_nbs, py_to_nb, verify_nb

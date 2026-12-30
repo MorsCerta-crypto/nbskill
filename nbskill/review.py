@@ -16,10 +16,10 @@ from fastcore.tools import lnhash
 from fastship.diff import changed_cells
 
 from .context import cell_semantics
-from .core import (_md_table, _parse_ast, cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
+from .core import (_md_table, _parse_ast, cell_defs, cell_directives, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
     chapter_index_map, clean_python_source, notebook_cache, notebook_default_exp, notebook_export_targets, notebook_paths,
-    package_name, parse_cell_ast, project_root, read_nb_cached, rel_path, track_usage)
+    package_name, parse_cell_ast, project_root, read_nb_cached, rel_path, track_usage, tst_flags_for)
 from .graph import ProjectGraph, _qual_mod, _resolve_import_mod, nb_graph
 from .state import cell_dependencies
 
@@ -281,8 +281,24 @@ def _undefined_exported_names(nb, rel: str, ch_map: dict, defs_per_cell: list,
         cell=nb.cells[idx], chapter=ch_map.get(idx, ""), severity="error",
         hint=f"Import or define `{name}` in an exported cell") for idx in exp_idxs for name in sorted(reads_per_cell[idx] - exp_avail)]
 
+# %% #c129dcb7
+_KNOWN_DIRECTIVES = frozenset({"export", "exports", "exporti", "exportd", "hide", "hide_line", "hide_input", "hide_output",
+    "default_exp", "eval", "skip-execution", "skip_exec", "include", "echo", "output", "code-fold", "code-summary",
+    "code-overflow", "code-line-numbers", "warning", "error", "label", "fig-cap", "tbl-cap", "collapse", "filter_stream", "nbdev"})
+
+def _check_cell_flags(cell, rel: str, ch: str, tst_flags: frozenset[str], reads: set, flag_only: set, active: set) -> tuple[bool, list]:
+    dirs, found = cell_directives(cell), []
+    for k, v in dirs.items():
+        if v == "true" and k not in _KNOWN_DIRECTIVES and k not in tst_flags:
+            found.append(_diag("unknown-tst-flag", "state", rel, f"Unknown bare directive `#| {k}` is not in `[tool.fastship].tst_flags`", cell=cell, chapter=ch, hint=f"Add `{k}` to `[tool.fastship].tst_flags` or fix the directive name"))
+    skipped = not tst_flags.isdisjoint(dirs)
+    if not skipped:
+        for name in sorted(reads & flag_only - active):
+            found.append(_diag("flag-cell-dependency", "state", rel, f"Active cell depends on `{name}` defined only in a `tst_flags`-skipped cell", cell=cell, chapter=ch, severity="error", hint="Define the dependency in an unflagged cell or tag this cell with the same flag"))
+    return skipped, found
+
 # %% #7453ce8f
-def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = None) -> list[Diagnostic]:  # chkstyle: ignore - The ordered state scan is demonstrated as a complete operation.
+def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = None, tst_flags: frozenset[str] = frozenset()) -> list[Diagnostic]:  # chkstyle: ignore - The ordered state scan is demonstrated as a complete operation.
     problems = []
     default_eval = fm_default_eval(nb_frontmatter(nb))
     defs_per_cell, reads_per_cell, eval_flags = [], [], []
@@ -296,14 +312,19 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
             defs_per_cell.append(set())
             reads_per_cell.append(set())
             eval_flags.append(False)
-    active_defs, eval_only_defs, star_imported, defined_in, read_after_def = set(_BUILTINS), set(), False, {}, set()
+    active_defs, eval_only_defs, flag_only_defs, star_imported, defined_in, read_after_def = set(_BUILTINS), set(), set(), False, {}, set()
     for idx, cell in enumerate(nb.cells):  # chkstyle: ignore - State updates must follow notebook execution order.
         if cell.get("cell_type") != "code": continue
         ch = ch_map.get(idx, "")
         if any(o.get("output_type") == "error" for o in (cell.get("outputs") or [])):
             problems.append(_diag("error-output-saved", "state", rel, "Cell stores a saved error traceback in its outputs", cell=cell, chapter=ch, severity="error", hint="Fix the error and re-run the notebook"))
+        flag_skipped, flag_diags = _check_cell_flags(cell, rel, ch, tst_flags, reads_per_cell[idx], flag_only_defs, active_defs)
+        problems.extend(flag_diags)
         if eval_flags[idx]:
             eval_only_defs.update(defs_per_cell[idx] - active_defs)
+            continue
+        if flag_skipped:
+            flag_only_defs.update(defs_per_cell[idx] - active_defs)
             continue
         for name in sorted(reads_per_cell[idx] & eval_only_defs - active_defs):
             problems.append(_diag("eval-false-dependency", "state", rel, f"Active cell depends on `{name}` defined only in an `#| eval: false` cell", cell=cell, chapter=ch, severity="error", hint="Define the dependency in an executed cell or mark this cell `#| eval: false`"))
@@ -326,6 +347,7 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
             else: star_imported = True
         active_defs.update(defs_per_cell[idx])
         eval_only_defs.difference_update(defs_per_cell[idx])
+        flag_only_defs.difference_update(defs_per_cell[idx])
     problems.extend(_undefined_exported_names(nb, rel, ch_map, defs_per_cell, reads_per_cell, eval_flags, known_exports))
     return problems
 
@@ -679,7 +701,7 @@ def review_nb(
     graph = nb_graph(root if p.is_file() else p) if include_arch else None
     known_exports = {m: set(syms) for m, syms in graph.mod_exports.items()} if graph else None
     multi_owner = {m for m, nbs in graph.mod_to_nodes.items() if len(nbs) > 1} if graph else None
-    reviewed = {}
+    proj_flags, reviewed = tst_flags_for(root), {}
     for nb_path in notebook_paths(p):
         rel = rel_path(nb_path, root)
         if skip_pats and _skip_path(rel, skip_pats): continue
@@ -688,7 +710,7 @@ def review_nb(
         id_to_idx = {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
         reviewed[rel] = {cid: ch_map.get(idx, "") for cid, idx in id_to_idx.items()}
         diags.extend(_structure_problems(nb_path, nb, rel, ch_map, multi_owner_mods=multi_owner))
-        diags.extend(_state_problems(nb, rel, ch_map, known_exports=known_exports))
+        diags.extend(_state_problems(nb, rel, ch_map, known_exports=known_exports, tst_flags=proj_flags))
         diags.extend(_narrative_problems(nb, rel, ch_map))
         if include_style: diags.extend(_run_chkstyle(nb_path, nb, rel, ch_map, id_to_idx))
         code_n = sum(c.get("cell_type") == "code" for c in nb.cells)

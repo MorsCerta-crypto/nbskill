@@ -26,9 +26,9 @@ def test_py_to_nb_and_py_dir_to_nbs_use_ship_dir_and_layers(tmp_path):
 
 
 def test_public_pyskill_surface():
-    expected = {"create_nb", "py_to_nb", "py_dir_to_nbs", "edit_nb", "exec_nb", "exec_nbs", "nb_arch", "impact", "trace_path",
-        "nb_map", "generated_owner", "chapter_context", "symbol_context", "search_nb", "review_nb", "diff_nb",
-        "notebook_state", "cell_semantics", "tidy_nb", "tidy_nbs", "narrative_plan", "narrative_skip_list"}
+    expected = {"create_nb", "py_to_nb", "py_dir_to_nbs", "edit_nb", "exec_nb", "exec_nbs", "nb_orient", "verify_nb", "nb_arch",
+        "impact", "trace_path", "nb_map", "generated_owner", "chapter_context", "symbol_context", "search_nb", "review_nb",
+        "diff_nb", "notebook_state", "cell_semantics", "tidy_nb", "tidy_nbs", "narrative_plan", "narrative_skip_list"}
     assert set(nbs.__all__) == expected
 
 
@@ -531,3 +531,69 @@ def test_usage_logging_suppression_and_subprocess_runner(tmp_path, monkeypatch):
     patch_fn = "import importlib.util\n_o = importlib.util.find_spec\nimportlib.util.find_spec = lambda n, *a, **k: (_ for _ in ()).throw(ModuleNotFoundError('nbskill')) if n == 'nbskill.execution' else _o(n, *a, **k)\n"
     proc = subprocess.run([sys.executable, "-c", patch_fn + _SUBPROC_RUNNER], input=payload, text=True, capture_output=True)
     assert proc.returncode == 0 and "__M__" in proc.stdout
+
+
+def test_phase1_worktree_tst_flags_batch_lnhash_and_combos(tmp_path, monkeypatch):
+    import sys
+    from nbskill.execution import _resolve_python
+    venv_py = tmp_path / ".venv/bin/python"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.symlink_to(sys.executable)
+    (tmp_path / "fastws.toml").write_text("")
+    repo = tmp_path / ".worktrees/demo-wt"
+    (repo / "ship").mkdir(parents=True)
+    (repo / "demo").mkdir(parents=True)
+    (repo / "pyproject.toml").write_text('[project]\nname = "demo"\n\n[tool.fastship]\ntst_flags = "db"\n')
+    nb0 = repo / "ship/00_core.ipynb"
+    nb1 = repo / "ship/01_app.ipynb"
+    write_nb(new_nb([
+        mk_cell("#| default_exp core"), mk_cell("# Core", "markdown"), mk_cell("> Base.", "markdown"),
+        mk_cell("## Alpha", "markdown"), mk_cell("Returns one.", "markdown"),
+        mk_cell("#| export\ndef alpha(): return 1"),
+        mk_cell("assert alpha() == 1\nalpha()"),
+        mk_cell("## Beta", "markdown"), mk_cell("Doubles alpha.", "markdown"),
+        mk_cell("#| export\ndef beta(): return alpha() * 2"),
+        mk_cell("assert beta() == 2\nbeta()"),
+        mk_cell("#| db\nraise RuntimeError('db only')"),
+    ]), nb0)
+    write_nb(new_nb([
+        mk_cell("#| default_exp app"), mk_cell("# App", "markdown"), mk_cell("> App.", "markdown"),
+        mk_cell("#| export\nfrom demo.core import beta"),
+        mk_cell("## Run", "markdown"), mk_cell("Calls `beta`.", "markdown"),
+        mk_cell("#| export\ndef run(): return beta()"),
+        mk_cell("assert run() == 2\nrun()"),
+    ]), nb1)
+
+    assert _resolve_python(nb0) == venv_py.parent.resolve() / venv_py.name
+    r_skip = nbs.exec_nb(nb0, python=sys.executable)
+    assert r_skip.ok and len(r_skip.skipped_ids) == 1
+    assert nbs.exec_nbs(nb0, only_dirty=True, python=sys.executable).skipped == [str(nb0)]
+    r_force = nbs.exec_nb(nb0, save_outputs=False, python=sys.executable, flags="db")
+    assert not r_force.ok and r_force.failure.ename == "RuntimeError"
+
+    ch_batch = nbs.chapter_context(nb0, ["Alpha", "Beta"])
+    assert len(ch_batch) == 2 and [c.title for c in ch_batch] == ["Alpha", "Beta"]
+    sym_batch = nbs.symbol_context(["alpha", "beta"], scope=repo / "ship")
+    assert len(sym_batch) == 2 and any(c.lnhash for c in sym_batch[1].callers)
+    imp = nbs.impact("beta", scope=repo)
+    assert any(h.lnhash for h in imp.hits)
+    tr = nbs.trace_path("01_app", "00_core", scope=repo)
+    assert tr.found and any(e.lnhash for e in tr.edges)
+    assert "+def run():" in nbs.diff_nb(repo / "ship", ref_a=None)
+
+    monkeypatch.delenv("IN_TEST", raising=False)
+    ori = nbs.nb_orient(repo / "ship")
+    assert len(ori.map.notebooks) == 2
+    ver = nbs.verify_nb(repo / "ship", export=True, since=None, only_dirty=False, python=sys.executable)
+    assert ver.ok and (repo / "demo/core.py").is_file()
+    owners = nbs.generated_owner([repo / "demo/core.py", repo / "demo/app.py"])
+    assert owners[repo / "demo/core.py"] == nb0.resolve() and owners[repo / "demo/app.py"] == nb1.resolve()
+
+    bad_nb = repo / "ship/02_bad.ipynb"
+    write_nb(new_nb([
+        mk_cell("# Bad", "markdown"), mk_cell("> Flag checks.", "markdown"),
+        mk_cell("## Flags", "markdown"), mk_cell("Checks flags.", "markdown"),
+        mk_cell("#| db\ndb_only = 7"), mk_cell("#| databse\nval = db_only + 1"),
+    ]), bad_nb)
+    codes = {d.code for d in nbs.review_nb(bad_nb, include_style=False, include_arch=False).diagnostics}
+    assert {"unknown-tst-flag", "flag-cell-dependency"} <= codes

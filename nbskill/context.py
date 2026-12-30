@@ -4,8 +4,8 @@
 
 # %% auto #0
 __all__ = ['search_nb', 'CellSemantics', 'cell_semantics', 'ChapterSummary', 'NotebookSummary', 'ProjectMap', 'nb_map',
-           'CellView', 'ChapterContext', 'chapter_context', 'CallerRef', 'SymbolContext', 'symbol_context', 'SearchHit',
-           'SearchHits']
+           'CellView', 'ChapterContext', 'BatchContext', 'chapter_context', 'CallerRef', 'SymbolContext',
+           'symbol_context', 'SearchHit', 'SearchHits']
 
 # %% #b3acdda3
 import ast, difflib, re
@@ -16,7 +16,7 @@ from fastcore.tools import lnhash
 
 from .core import (_has_assertion, _md_table, cell_defs, cell_directives, cell_source, chapters, directive_enabled,
     exported_py_path, heading_info, is_exported, is_hidden, nb_title_subtitle, notebook_cache, notebook_paths, parse_cell_ast,
-    project_root, read_nb_cached, rel_path, source_hash, strip_directives, track_usage)
+    project_root, read_nb_cached, rel_path, source_hash, source_lnhash, strip_directives, track_usage)
 from .graph import nb_graph
 from .state import cell_dependencies, notebook_state
 
@@ -289,6 +289,17 @@ class ChapterContext:
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
+@dataclass
+class BatchContext:
+    "Collection of chapter or symbol contexts returned for a sequence of queries."
+    items: list
+
+    def __len__(self) -> int: return len(self.items)
+    def __iter__(self): return iter(self.items)
+    def __getitem__(self, i): return self.items[i]
+    def __str__(self) -> str: return "\n\n".join(str(x) for x in self.items)
+    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+
 # %% #d11c4920
 def _output_preview(cell, max_chars: int = 240) -> str:
     parts = []
@@ -313,23 +324,22 @@ def _cell_view(cell, idx: int, state_map: dict, include_outputs: bool, sem=None)
 @track_usage
 def chapter_context(
     path: str | Path,  # Notebook path
-    chapter: str,  # Exact or case-insensitive substring match for an H2 chapter title
+    chapter: str | list | tuple,  # H2 chapter query or sequence of chapter queries
     *,
     include_outputs: bool = True,  # Include truncated saved outputs
-) -> ChapterContext:
-    "Return one H2 chapter in reading order with cell IDs, hashes, and freshness."
+) -> ChapterContext | BatchContext:
+    "Return one or more H2 chapters in reading order with cell IDs, hashes, and freshness."
     p = Path(path).expanduser()
     nb = read_nb_cached(p)
-    chaps = chapters(nb)
-    needle = chapter.strip().lower()
-    matched = [ch for ch in chaps if ch.title.lower() == needle] or [ch for ch in chaps if needle in ch.title.lower()]
-    if not matched:
-        avail = ", ".join(ch.title for ch in chaps)
-        raise ValueError(f"Chapter {chapter!r} not found in {p.name}. Available: {avail}")
-    chosen = matched[0]
-    st_map, semantic_rows = notebook_state(p).by_id(), cell_semantics(nb)
-    views = [_cell_view(c, chosen.start + i, st_map, include_outputs, semantic_rows[chosen.start + i]) for i, c in enumerate(chosen.cells)]
-    return ChapterContext(str(p), chosen.title, views)
+    chaps, st_map, semantic_rows = chapters(nb), notebook_state(p).by_id(), cell_semantics(nb)
+    def _one(q: str) -> ChapterContext:
+        needle = q.strip().lower()
+        matched = [ch for ch in chaps if ch.title.lower() == needle] or [ch for ch in chaps if needle in ch.title.lower()]
+        if not matched: raise ValueError(f"Chapter {q!r} not found in {p.name}. Available: {', '.join(ch.title for ch in chaps)}")
+        chosen = matched[0]
+        views = [_cell_view(c, chosen.start + i, st_map, include_outputs, semantic_rows[chosen.start + i]) for i, c in enumerate(chosen.cells)]
+        return ChapterContext(str(p), chosen.title, views)
+    return BatchContext([_one(q) for q in chapter]) if isinstance(chapter, (list, tuple)) else _one(chapter)
 
 # %% #24a103e7
 @dataclass  # chkstyle: ignore - Keep the context record fields and display together before the integration lesson.
@@ -455,8 +465,9 @@ def _graph_symbol_details(scope: Path, rel_nb: str, sym: str, short_name: str, d
         key = (e.path, e.cell_id, e.lineno)
         if key in seen_callers: continue
         seen_callers.add(key)
-        role = g.modules[e.path].role if e.path in g.modules else "notebook"
-        callers.append(CallerRef(e.path, e.chapter, e.cell_id, e.lineno, e.confidence, role))
+        mod = g.modules.get(e.path)
+        lh = source_lnhash(mod.abs_path, e.lineno, e.cell_id) if mod and e.lineno else ""
+        callers.append(CallerRef(e.path, e.chapter, e.cell_id, e.lineno, e.confidence, mod.role if mod else "notebook", lh))
     callers.sort(key=lambda r: (r.confidence == "ambiguous", r.role == "test", r.path, r.lineno))
     callees = sorted({f"{g.symbols[e.dst].qualname} ({g.symbols[e.dst].node_id})"
         for e in g.edges if e.src in uids and e.kind == "calls" and e.confidence != "ambiguous" and e.dst in g.symbols})
@@ -518,21 +529,20 @@ def _symbol_local_cells(nb, chaps, chap, def_idxs, sym, short_name, semantics, s
 @track_usage
 @notebook_cache()
 def symbol_context(
-    target: str,  # Symbol name (e.g. `diff_nb`, `Box.label`) or `notebook.ipynb#symbol`
+    target: str | list | tuple,  # Symbol name (`diff_nb`, `Box.label`), `nb.ipynb#symbol`, or sequence of targets
     scope: str | Path = ".",  # Directory or notebook to search
-) -> SymbolContext:
-    "Return explanation, definition, nearby examples, callers, and freshness for one symbol."
+) -> SymbolContext | BatchContext:
+    "Return explanation, definition, nearby examples, callers, and freshness for one or more symbols."
+    if isinstance(target, (list, tuple)): return BatchContext([symbol_context(t, scope) for t in target])
     scope_path = Path(scope).expanduser()
-    nb_part, sym = target.rsplit("#", 1) if "#" in target else ("", target)
-    sym, search_path = sym.strip(), _resolve_nb_target(nb_part.strip(), scope_path) if nb_part else scope_path
-    short_name = sym.split(".", 1)[-1]
+    nb_part, raw_sym = target.rsplit("#", 1) if "#" in target else ("", target)
+    sym, short_name, search_path = raw_sym.strip(), raw_sym.strip().split(".", 1)[-1], (_resolve_nb_target(nb_part.strip(), scope_path) if nb_part else scope_path)
     all_names, hits = _collect_symbol_hits(search_path, sym)
     if not hits:
         close = difflib.get_close_matches(sym, sorted(all_names), n=5)
         raise ValueError(f"Symbol {sym!r} not found under {search_path}." + (f" Closest: {', '.join(close)}" if close else ""))
     nb_path, nb, first_idx, _ = hits[0]
-    chaps, st_map, semantics = chapters(nb), notebook_state(nb_path).by_id(), cell_semantics(nb)
-    chap = _chapter_for_idx(chaps, first_idx)
+    chaps, st_map, semantics, chap = chapters(nb), notebook_state(nb_path).by_id(), cell_semantics(nb), _chapter_for_idx(chapters(nb), first_idx)
     defs = [_cell_view(c, i, st_map, False, semantics[i]) for p, _, i, c in hits if p.resolve() == nb_path.resolve()]
     def_idxs, root = {d.cell_idx for d in defs}, project_root(nb_path)
     intro, expl, ex_local, test_local, ex_dist = _symbol_local_cells(nb, chaps, chap, def_idxs, sym, short_name, semantics, st_map)

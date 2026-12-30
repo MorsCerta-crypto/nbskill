@@ -9,13 +9,13 @@ __all__ = ['ModuleNode', 'SymbolNode', 'GraphEdge', 'Community', 'ProjectGraph',
 # %% #b65b9262
 import ast, difflib, json, os, re
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from fastcore.basics import patch
 from .core import (_decorator_names, _parse_ast, _delegates_target, _imports_from_node, _md_table, _patch_receiver, cell_defs, cell_export_kind,
     cell_export_module, cell_imports, cell_source, chapters, handwritten_py_paths, is_exported, notebook_default_exp, notebook_export_targets,
-    chapter_index_map, nb_title_subtitle, notebook_paths, package_name, parse_cell_ast, project_root, read_nb_cached, rel_path, track_usage)
+    chapter_index_map, nb_title_subtitle, notebook_paths, package_name, parse_cell_ast, project_root, read_nb_cached, rel_path, source_lnhash, track_usage)
 
 # %% #1d384705
 _BACKTICK_REF_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)`")  # chkstyle: ignore - Node records form one graph schema; the serialization lesson follows the complete schema.
@@ -72,6 +72,7 @@ class GraphEdge:
     cell_id: str = ""
     chapter: str = ""
     lineno: int = 0
+    lnhash: str = ""
 
 @dataclass
 class Community:
@@ -706,6 +707,8 @@ class ImpactHit:
     confidence: str
     chapter: str = ""
     cell_id: str = ""
+    lineno: int = 0
+    lnhash: str = ""
 
 @dataclass
 class ImpactReport:
@@ -723,7 +726,9 @@ class ImpactReport:
         if not self.hits: lines.append("No static dependents found.")
         else:
             for h in self.hits[:25]:
+                addr = h.lnhash or (str(h.lineno) if h.lineno else "")
                 loc = f"{h.path}#{h.cell_id}" if h.cell_id else h.path
+                if addr: loc = f"{loc}:{addr}"
                 ch = f" [{h.chapter}]" if h.chapter else ""
                 lines.append(f"  hop={h.hop} ({h.via}/{h.confidence}) {h.target} @ {loc}{ch}")
             if len(self.hits) > 25: lines.append(f"  ... (+{len(self.hits)-25} more)")
@@ -755,10 +760,13 @@ class ImpactReport:
 def _impact_hit(g, edge, hop):
     symbol = g.symbols.get(edge.src)
     node_id = symbol.node_id if symbol else edge.src
-    role = g.modules[node_id].role if node_id in g.modules else "unknown"
+    mod = g.modules.get(node_id)
+    role = mod.role if mod else "unknown"
     chapter = edge.chapter or (symbol.chapter if symbol else "")
     cell_id = edge.cell_id or (symbol.cell_id if symbol else "")
-    return ImpactHit(symbol.qualname if symbol else edge.src, node_id, role, hop, edge.kind, edge.confidence, chapter, cell_id)
+    ln = edge.lineno or (symbol.lineno if symbol else 0)
+    lh = source_lnhash(mod.abs_path, ln, cell_id) if mod and ln else ""
+    return ImpactHit(symbol.qualname if symbol else edge.src, node_id, role, hop, edge.kind, edge.confidence, chapter, cell_id, ln, lh)
 
 # %% #f3adedec
 def _impact_hits(g, seed_set, depth, include_ambiguous):
@@ -837,7 +845,8 @@ class PathTrace:
         if not self.edges: return f"No path from {self.src} to {self.dst}"
         lines = [f"Path {self.src} -> {self.dst} ({len(self.edges)} hop(s)):"]
         for i, e in enumerate(self.edges, 1):
-            loc = f" @ {e.path}#{e.cell_id}:{e.lineno}" if e.cell_id else (f" @ {e.path}:{e.lineno}" if e.path and e.lineno else "")
+            addr = e.lnhash or (str(e.lineno) if e.lineno else "")
+            loc = f" @ {e.path}#{e.cell_id}:{addr}" if e.cell_id and addr else (f" @ {e.path}#{e.cell_id}" if e.cell_id else (f" @ {e.path}:{addr}" if e.path and addr else ""))
             lines.append(f"  {i}. {e.src} --[{e.kind}/{e.confidence}]--> {e.dst}{loc}")
         return "\n".join(lines)
 
@@ -883,7 +892,10 @@ def trace_path(
     q, visited = deque((s, []) for s in sorted(starts)), set(starts)
     while q:
         cur, trail = q.popleft()
-        if cur in goals and trail: return PathTrace(src, dst, trail)
+        if cur in goals and trail:
+            enriched = [replace(e, lnhash=source_lnhash(g.modules[e.path].abs_path, e.lineno, e.cell_id))
+                if e.path in g.modules and e.lineno else e for e in trail]
+            return PathTrace(src, dst, enriched)
         if len(trail) >= max_depth: continue
         for e in adj.get(cur, ()):
             if e.dst in visited: continue

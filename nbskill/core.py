@@ -8,9 +8,9 @@ __all__ = ['cell_source', 'source_hash', 'find_cell_idx', 'cell_directives', 'di
            'is_eval_false', 'DefInfo', 'ImportInfo', 'clean_python_source', 'parse_cell_ast', 'cell_defs',
            'cell_imports', 'Chapter', 'heading_info', 'parse_cells', 'chapters', 'nb_title_subtitle',
            'chapter_index_map', 'usage_log_path', 'track_usage', 'notebook_paths', 'project_root', 'package_name',
-           'rel_path', 'notebook_cache', 'read_nb_cached', 'is_generated_py', 'generated_owner_ref', 'generated_owner',
-           'notebook_default_exp', 'exported_py_path', 'notebook_export_targets', 'generated_py_paths',
-           'handwritten_py_paths']
+           'rel_path', 'notebook_cache', 'read_nb_cached', 'source_lnhash', 'tst_flags_for', 'cell_eval_eligible',
+           'is_generated_py', 'generated_owner_ref', 'generated_owner', 'notebook_default_exp', 'exported_py_path',
+           'notebook_export_targets', 'generated_py_paths', 'handwritten_py_paths']
 
 # %% #8315ec5f
 import ast, hashlib, inspect, json, os, re, time, tomllib, warnings
@@ -21,6 +21,7 @@ from functools import wraps
 from pathlib import Path
 
 from fastcore.nbio import does_cell_eval, find_id, mk_cell, nb_frontmatter, read_nb
+from fastcore.tools import lnhash
 
 # %% #2824d435
 _NB_CACHE = ContextVar("nbskill_nb_cache")
@@ -435,7 +436,7 @@ def notebook_cache():
     if (existing := _NB_CACHE.get(None)) is not None:
         yield existing["nbs"]
         return
-    cache = dict(nbs={}, dirs={}, ast={}, defs={})
+    cache = dict(nbs={}, dirs={}, ast={}, defs={}, py_lines={})
     tok = _NB_CACHE.set(cache)
     try: yield cache["nbs"]
     finally: _NB_CACHE.reset(tok)
@@ -448,6 +449,31 @@ def read_nb_cached(path: str | Path):
     key = p.resolve()
     if key not in cache["nbs"]: cache["nbs"][key] = read_nb(p)
     return cache["nbs"][key]
+
+
+
+# %% #80666878
+def source_lnhash(path: str | Path, lineno: int, cell_id: str = "") -> str:
+    "Return the `lnhash` address for 1-based `lineno` in a notebook cell or `.py` file."
+    if lineno < 1 or not (p := Path(path)).is_file(): return ""
+    if p.suffix == ".ipynb":
+        cell = next((c for c in read_nb_cached(p).cells if str(c.get("id", "")) == cell_id), None) if cell_id else None
+        lines = cell_source(cell).splitlines() if cell is not None else []
+    else:
+        cache, key = _NB_CACHE.get(None), p.resolve()
+        lines = cache["py_lines"][key] if (cache is not None and key in cache["py_lines"]) else p.read_text(encoding="utf-8", errors="replace").splitlines()
+        if cache is not None: cache["py_lines"][key] = lines
+    return lnhash(lineno, lines[lineno - 1]) if lineno <= len(lines) else ""
+
+def tst_flags_for(path: str | Path) -> frozenset[str]:
+    "Return configured Fastship `tst_flags` for the project containing `path`."
+    try: raw = __import__("fastship.config", fromlist=["get_config"]).get_config(project_root(path)).tst_flags or ""
+    except Exception: return frozenset()
+    return frozenset(raw.split() if isinstance(raw, str) else raw)
+
+def cell_eval_eligible(cell, default_eval: bool = True, skip_flags: frozenset[str] = frozenset(), force_flags: frozenset[str] = frozenset()) -> bool:
+    "True when `cell` runs under Fastship `eval` and `tst_flags` rules."
+    return (skip_flags - force_flags).isdisjoint(dirs := cell_directives(cell)) and does_cell_eval(cell, default_eval, dirs)
 
 # %% #e583d97a
 def is_generated_py(py_path: str | Path) -> bool:
@@ -466,10 +492,10 @@ def generated_owner_ref(py_path: str | Path) -> Path | None:
     return (p.parent / m.group(1)).resolve() if m else None
 
 @track_usage
-def generated_owner(py_path: str | Path) -> Path | None:
-    "Return the owning `.ipynb` for a Fastship-generated `.py` file, or `None` if hand-written."
-    owner = generated_owner_ref(py_path)
-    return owner if owner is not None and owner.is_file() else None
+def generated_owner(py_path: str | Path | list | tuple) -> Path | None | dict[Path, Path | None]:
+    "Return the owning `.ipynb` for a Fastship-generated `.py` file (or a `{path: owner}` dict for a sequence)."
+    if isinstance(py_path, (list, tuple)): return {Path(p).expanduser(): generated_owner(p) for p in py_path}
+    return owner if (owner := generated_owner_ref(py_path)) is not None and owner.is_file() else None
 
 # %% #fc8e66e1
 def _module_py_path(root: Path, pkg: str, mod: str) -> Path: return root / pkg / Path(*mod.split(".")).with_suffix(".py")

@@ -5,7 +5,7 @@
 # %% auto #0
 __all__ = ['SKILL_TARGETS', 'CreateResult', 'create_nb', 'py_to_cells', 'py_to_nb', 'py_dir_to_nbs', 'EditResult', 'edit_nb',
            'install_skill', 'install_skill_cli', 'BatchExecResult', 'CellOutput', 'ExecFailure', 'ExecResult',
-           'exec_nb', 'exec_nbs']
+           'OrientReport', 'VerifyResult', 'exec_nb', 'exec_nbs', 'nb_orient', 'verify_nb']
 
 # %% #0defe84e
 import argparse, ast, copy, difflib, re
@@ -20,6 +20,7 @@ from .core import (_parse_ast, cell_defs, cell_directives, cell_source, chapters
     is_exported, is_generated_py, notebook_default_exp, package_name, parse_cell_ast, parse_cells, project_root, source_hash, strip_directives, track_usage)
 from fastship.config import find_pkg_path, ship_src_dir
 
+from .execution import BatchExecResult, CellOutput, ExecFailure, ExecResult, OrientReport, VerifyResult, exec_nb, exec_nbs, nb_orient, verify_nb
 from .graph import nb_graph
 from .state import nb_diff_lines
 
@@ -692,8 +693,5 @@ def install_skill_cli(argv: list[str] | None = None) -> int:
     print(f"{res['status']}: {res['path']}")
     return 0
 
-# %% #eaeb59d6
-from .execution import BatchExecResult, CellOutput, ExecFailure, ExecResult, exec_nb, exec_nbs
-
 # %% #bd0b5fe6
-_all_ = ["BatchExecResult", "CellOutput", "ExecFailure", "ExecResult", "exec_nb", "exec_nbs"]
+_all_ = ["BatchExecResult", "CellOutput", "ExecFailure", "ExecResult", "OrientReport", "VerifyResult", "exec_nb", "exec_nbs", "nb_orient", "verify_nb"]

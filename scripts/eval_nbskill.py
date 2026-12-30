@@ -88,7 +88,7 @@ def _eval_probes() -> dict:
             mk_cell("#| db\nraise RuntimeError('db flag should be skipped')")])
         write_nb(nb, nb_p)
         resolved = _resolve_python(nb_p)
-        worktree_ok = resolved == Path(os.path.abspath(venv_py))
+        worktree_ok = resolved == (venv_py.parent.resolve() / venv_py.name)
         res = exec_nb(nb_p, save_outputs=False, python=sys.executable)
         tst_flags_ok = res.ok and len(res.skipped_ids) >= 1
     return dict(worktree_venv_resolved=worktree_ok, tst_flags_skipped=tst_flags_ok)

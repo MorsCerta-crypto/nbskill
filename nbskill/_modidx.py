@@ -374,5 +374,6 @@ docs = { 'Docs': [ 'nbskill.core',
             'nbskill.context',
             'nbskill.execution',
             'nbskill.review',
+            ('Extended review checks', 'review_checks.md', ''),
             'nbskill.work',
             'nbskill.tidy']}

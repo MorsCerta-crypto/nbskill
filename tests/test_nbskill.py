@@ -646,3 +646,43 @@ def test_phase2_outline_surface_reexports_layers_and_multi_repo(tmp_path):
     assert arch.suggested_layers == ["core", "routes"]
     ctx = nbs.symbol_context("compute", scope=[r1, r2])
     assert any("00_main.ipynb" in c.path for c in ctx.callers)
+
+
+def test_phase3_star_import_deps_hygiene_stale_dup_and_api_diff(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import codeskill.apidiff as ca
+
+    (tmp_path / "ship").mkdir()
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "pkg"\ndependencies = ["fastcore"]\n\n[tool.chkstyle]\nnb-narrative-skip = ["ship/01_clean.ipynb"]\n')
+    c_out = mk_cell("x = 1")
+    c_out["outputs"] = [dict(output_type="stream", text=["/Users/bob/proj/a.py\n", "z" * 20_001, "\nBearer " + "B" * 30])]
+    nb0 = tmp_path / "ship/00_a.ipynb"
+    write_nb(new_nb([
+        mk_cell("#| default_exp a"), mk_cell("# A", "markdown"), mk_cell("> A.", "markdown"),
+        mk_cell("## Star", "markdown"), mk_cell("Tests star import and hygiene.", "markdown"),
+        mk_cell("#| export\nfrom fastcore.test import *\nimport missing_dep\ntry:\n    import opt_dep\nexcept ImportError:\n    opt_dep = None"),
+        mk_cell("#| export\ndef dup_a(xs):\n    if not xs: return []\n    out = []\n    for x in xs:\n        if x > 0:\n            out.append(x + 1)\n    return out\ndef bad_ref(): return ghost_var"),
+        mk_cell("try:\n    1 / 0\nexcept Exception:\n    pass\ntry:\n    pass\nfinally:\n    try:\n        1 / 0\n    except Exception:\n        pass"),
+        c_out,
+    ]), nb0)
+    nb1 = tmp_path / "ship/01_clean.ipynb"
+    write_nb(new_nb([
+        mk_cell("#| default_exp b"), mk_cell("# B", "markdown"), mk_cell("> B.", "markdown"),
+        mk_cell("## Dup", "markdown"), mk_cell("Duplicates `dup_a`.", "markdown"),
+        mk_cell("#| export\ndef dup_b(items):\n    if not items: return []\n    res = []\n    for it in items:\n        if it > 2:\n            res.append(it + 3)\n    return res"),
+        mk_cell("v = 1  # chkstyle: ignore - unused\nassert dup_b([3]) == [6]\ndup_b([3])"),
+    ]), nb1)
+
+    fake_api = SimpleNamespace(changes=[SimpleNamespace(kind="removed", object_path="pkg.old", location="pkg/a.py", lineno=3, lnhash="3|ab|", explanation="removed")])
+    monkeypatch.setattr(ca, "api_diff", lambda *a, **k: fake_api)
+    rep = nbs.review_nb(tmp_path / "ship", include_style=True, include_arch=True, include_api_diff=True)
+    codes = {d.code for d in rep.diagnostics}
+    assert {"undefined-name", "undeclared-dependency", "output-local-path", "output-bloated", "output-secret",
+        "stale-ignore", "stale-narrative-skip", "duplicate-helper", "api-breaking-change"} <= codes
+    # Lesson silent-except flags the outer handler (line 3) but skips the finally teardown handler (line 10)
+    se_lines = [d.lineno for d in rep.diagnostics if d.code == "silent-except"]
+    assert se_lines == [3]
+    assert not any("opt_dep" in d.message for d in rep.diagnostics if d.code == "undeclared-dependency")
+

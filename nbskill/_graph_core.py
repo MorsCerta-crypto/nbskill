@@ -171,7 +171,7 @@ def to_mermaid(self: ProjectGraph, level: str = "module", *, include_tests: bool
 def _repr_markdown_(self: ProjectGraph) -> str: return f"```mermaid\n{self.to_mermaid()}\n```"
 
 # %% #3346ff5c
-_GRAPH_CACHE = {}  # chkstyle: ignore - Scope and path classification share the following lesson.
+_GRAPH_CACHE = {}
 
 def _py_role_and_mod(rel: str, pkg: str | None) -> tuple[str, str]:
     parts = Path(rel).parts

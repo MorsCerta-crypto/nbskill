@@ -21,6 +21,8 @@ from .core import (_md_table, _parse_ast, cell_defs, cell_directives, cell_expor
     chapter_index_map, clean_python_source, notebook_cache, notebook_default_exp, notebook_export_targets, notebook_paths,
     package_name, parse_cell_ast, project_root, read_nb_cached, rel_path, track_usage, tst_flags_for)
 from .graph import ProjectGraph, _qual_mod, _resolve_import_mod, nb_graph
+from ._review_checks import (api_diff_problems, duplicate_helper_problems, output_hygiene_problems,
+    resolve_star_exports, stale_ignore_problems, stale_narrative_skip_problems, undeclared_dep_problems)
 from .state import cell_dependencies
 
 # %% #6904c6a0
@@ -191,10 +193,12 @@ def _export_sync_problems(nb_path: Path, nb, rel: str, *, multi_owner_mods: set[
     return problems
 
 # %% #824241e6
-def _silent_except_problems(tree, cell, rel: str, ch: str) -> list[Diagnostic]:
+def _silent_except_problems(tree, cell, rel: str, ch: str, *, skip_finally: bool = False) -> list[Diagnostic]:
+    fin_ids = ({id(h) for t in ast.walk(tree) if isinstance(t, ast.Try) for s in t.finalbody for h in ast.walk(s) if isinstance(h, ast.ExceptHandler)}
+        if skip_finally else set())
     problems = []
     for n in ast.walk(tree):
-        if not isinstance(n, ast.ExceptHandler): continue
+        if not isinstance(n, ast.ExceptHandler) or id(n) in fin_ids: continue
         broad_names = ("Exception", "BaseException")
         broad = (n.type is None or (isinstance(n.type, ast.Name) and n.type.id in broad_names)
             or (isinstance(n.type, ast.Tuple) and any(isinstance(e, ast.Name) and e.id in broad_names for e in n.type.elts)))
@@ -222,7 +226,7 @@ def _structure_problems(nb_path: Path, nb, rel: str, ch_map: dict[int, str], *, 
         has_other = any(not _is_import_stmt(n) for n in tree.body)
         if has_imp and has_other and not is_eval_false(cell, default_eval):
             problems.append(_diag("mixed-import-cell", "structure", rel, "Cell mixes top-level imports with other statements", cell=cell, chapter=ch, hint="Put imports in their own dedicated cell"))
-        if is_exported(cell): problems.extend(_silent_except_problems(tree, cell, rel, ch))
+        problems.extend(_silent_except_problems(tree, cell, rel, ch, skip_finally=not is_exported(cell)))
         scope = "exported" if is_exported(cell) else "lesson"
         for imp in cell_imports(cell):
             key = (scope, imp.module, imp.name, imp.alias)
@@ -264,7 +268,7 @@ def _call_order_problems(nb, cell, idx: int, rel: str, ch: str, tree, cell_avail
 
 # %% #8469b1f8
 _MODULE_GLOBALS = frozenset({"__name__", "__file__", "__doc__", "__package__", "__spec__",
-    "__loader__", "__cached__", "__all__", "__annotations__", "__builtins__", "__path__"})
+    "__loader__", "__cached__", "__all__", "__annotations__", "__builtins__", "__path__", "__class__"})
 
 def _undefined_exported_names(nb, rel: str, ch_map: dict, defs_per_cell: list,
     reads_per_cell: list, eval_flags: list, known_exports: dict | None) -> list[Diagnostic]:
@@ -275,6 +279,7 @@ def _undefined_exported_names(nb, rel: str, ch_map: dict, defs_per_cell: list,
         for imp in cell_imports(cell):
             if not imp.is_star: continue
             if known_exports and imp.module in known_exports: exp_avail.update(known_exports[imp.module])
+            elif (ext := resolve_star_exports(imp.module)) is not None: exp_avail.update(ext)
             else: return []
         exp_idxs.append(idx)
     return [_diag("undefined-name", "state", rel, f"Exported code references undefined name `{name}`",
@@ -313,7 +318,7 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
             reads_per_cell.append(set())
             eval_flags.append(False)
     active_defs, eval_only_defs, flag_only_defs, star_imported, defined_in, read_after_def = set(_BUILTINS), set(), set(), False, {}, set()
-    for idx, cell in enumerate(nb.cells):  # chkstyle: ignore - State updates must follow notebook execution order.
+    for idx, cell in enumerate(nb.cells):
         if cell.get("cell_type") != "code": continue
         ch = ch_map.get(idx, "")
         if any(o.get("output_type") == "error" for o in (cell.get("outputs") or [])):
@@ -344,6 +349,7 @@ def _state_problems(nb, rel: str, ch_map: dict, *, known_exports: dict | None = 
         for imp in cell_imps:
             if not imp.is_star: continue
             if known_exports and imp.module in known_exports: active_defs.update(known_exports[imp.module])
+            elif (ext := resolve_star_exports(imp.module)) is not None: active_defs.update(ext)
             else: star_imported = True
         active_defs.update(defs_per_cell[idx])
         eval_only_defs.difference_update(defs_per_cell[idx])
@@ -386,7 +392,7 @@ def _chapter_narrative(ch, ch_sem, other_refs, rel):
     return problems
 
 # %% #6a792051
-def _hide_balance_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:  # chkstyle: ignore - Chapter literacy and visibility are demonstrated together below.
+def _hide_balance_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:
     problems = []
     code_cells = [(i, c) for i, c in enumerate(nb.cells) if c.get("cell_type") == "code"]
     hidden_count = sum(is_hidden(c) for _, c in code_cells)
@@ -504,7 +510,7 @@ def _stale_doc_problems(g: ProjectGraph, root: Path, cls_members: dict) -> list[
     known_mods = set(g.mod_to_nodes) | ({g.package} if g.package else set())
     known_syms = {s.name for s in g.symbols.values()} | {s.qualname for s in g.symbols.values()}
     known_classes = {s.name for s in g.symbols.values() if s.kind == "class"}
-    for rel, mod in g.modules.items():  # chkstyle: ignore - Check links and symbol references together for each notebook.
+    for rel, mod in g.modules.items():
         if not rel.endswith(".ipynb"): continue
         p = Path(mod.abs_path)
         if not p.is_file(): continue
@@ -618,7 +624,7 @@ def _architecture_problems(g: ProjectGraph, root: Path, *, check_orphans: bool =
     refs_by_node, test_refs, cls_members = _collect_project_refs(g)
     exercised = _exercised_symbols(g, test_refs)
     problems.extend(_symbol_architecture_problems(g, refs_by_node, exercised))
-    return problems + _stale_doc_problems(g, root, cls_members)
+    return problems + _stale_doc_problems(g, root, cls_members) + duplicate_helper_problems(g, _diag)
 
 # %% #3e10706d
 _CELL_ID_TAG_RE = re.compile(r":cell\[([^\]]+)\]$")
@@ -629,11 +635,11 @@ def _split_hint(text: str) -> tuple[str, str]:
         return msg.strip(), hint[:-1].strip()
     return text.strip(), ""
 
-def _run_chkstyle(nb_path: Path, nb, rel: str, ch_map: dict[int, str], id_to_idx: dict[str, int]) -> list[Diagnostic]:
+def _run_chkstyle(nb_path: Path, nb, rel: str, ch_map: dict[int, str], id_to_idx: dict[str, int]) -> tuple:
     try: from chkstyle import core as chk_core
-    except ModuleNotFoundError: return []
-    found = []
-    for item in chk_core.check_nb(nb, str(nb_path)):
+    except ModuleNotFoundError: return [], []
+    raw, found = list(chk_core.check_nb(nb, str(nb_path))), []
+    for item in raw:
         if isinstance(item, tuple):
             cell_path, lineno, rule, raw_msg, *_ = item
             cid = (m.group(1) if (m := _CELL_ID_TAG_RE.search(cell_path)) else "")
@@ -642,7 +648,8 @@ def _run_chkstyle(nb_path: Path, nb, rel: str, ch_map: dict[int, str], id_to_idx
         cidx, ln = id_to_idx.get(cid, -1), int(lineno or 0)
         found.append(Diagnostic(rule, "style", "warning", rel, msg, cid, ch_map.get(cidx, ""), ln, hint, "chkstyle",
             _cell_lnhash(nb.cells[cidx], ln) if cidx >= 0 else ""))
-    return found
+    found.extend(stale_ignore_problems(nb_path, nb, rel, ch_map, raw, _diag))
+    return found, raw
 
 # %% #b2e60a98
 def _git_changed_paths(root: Path, since: str) -> set[str]:
@@ -687,6 +694,8 @@ def review_nb(
     include_style: bool = True,  # Include `chkstyle` code and baseline narrative findings
     include_arch: bool = True,  # Include project-wide architecture and concept checks
     include_types: bool = False,  # Include codeskill type diagnostics; requires nbskill[types]
+    include_api_diff: bool = False,  # Include codeskill `api_diff` breaking changes against `api_base`
+    api_base: str = "main",  # Base Git ref for `include_api_diff`
     strict: bool = False,  # Raise `RuntimeError` when any active finding exists
     since: str | None = None,  # Limit active findings to files/cells changed since this git ref
 ) -> ReviewReport:
@@ -701,7 +710,8 @@ def review_nb(
     graph = nb_graph(root if p.is_file() else p) if include_arch else None
     known_exports = {m: set(syms) for m, syms in graph.mod_exports.items()} if graph else None
     multi_owner = {m for m, nbs in graph.mod_to_nodes.items() if len(nbs) > 1} if graph else None
-    proj_flags, reviewed = tst_flags_for(root), {}
+    proj_flags, reviewed, chk_by_rel = tst_flags_for(root), {}, {}
+    known_mods = (set(graph.mod_to_nodes) | set(known_exports or ())) if graph else set()
     for nb_path in notebook_paths(p):
         rel = rel_path(nb_path, root)
         if skip_pats and _skip_path(rel, skip_pats): continue
@@ -710,9 +720,14 @@ def review_nb(
         id_to_idx = {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
         reviewed[rel] = {cid: ch_map.get(idx, "") for cid, idx in id_to_idx.items()}
         diags.extend(_structure_problems(nb_path, nb, rel, ch_map, multi_owner_mods=multi_owner))
+        diags.extend(undeclared_dep_problems(nb, root, rel, ch_map, known_mods, _diag))
+        diags.extend(output_hygiene_problems(nb, rel, ch_map, _diag))
         diags.extend(_state_problems(nb, rel, ch_map, known_exports=known_exports, tst_flags=proj_flags))
         diags.extend(_narrative_problems(nb, rel, ch_map))
-        if include_style: diags.extend(_run_chkstyle(nb_path, nb, rel, ch_map, id_to_idx))
+        if include_style:
+            sty, raw_chk = _run_chkstyle(nb_path, nb, rel, ch_map, id_to_idx)
+            diags.extend(sty)
+            chk_by_rel[rel] = raw_chk
         code_n = sum(c.get("cell_type") == "code" for c in nb.cells)
         hide_n = sum(c.get("cell_type") == "code" and is_hidden(c) for c in nb.cells)
         metrics[rel] = dict(cells=len(nb.cells), code=code_n, hidden=hide_n, hidden_pct=round(100 * hide_n / code_n) if code_n else 0)
@@ -720,7 +735,9 @@ def review_nb(
         arch_diags = _architecture_problems(graph, root, check_orphans=p.is_dir(), cfg=cfg)
         if p.is_file(): arch_diags = [d for d in arch_diags if d.path in reviewed]
         diags.extend(arch_diags)
+    if include_style and p.is_dir(): diags.extend(stale_narrative_skip_problems(root, set(reviewed), chk_by_rel, _diag))
     if include_types and reviewed: diags.extend(_type_problems(p, reviewed))
+    if include_api_diff: diags.extend(api_diff_problems(root, api_base, Diagnostic))
     chk_mixed = {(d.path, d.cell_id) for d in diags if d.source == "chkstyle" and d.code == "mixed-imports"}
     diags = [d for d in diags if d.code not in ignore_codes and not (d.source == "nbskill" and d.code == "mixed-import-cell" and (d.path, d.cell_id) in chk_mixed)]
     suppressed = []

@@ -12,6 +12,7 @@ Notebooks shine as a tool for human understanding when each chapter pairs concis
 
 ```python
 from pathlib import Path
+from IPython.display import Markdown
 from nbskill.skill import nb_arch, nb_map, review_nb
 ```
 
@@ -39,21 +40,21 @@ arch = nb_arch(nbs_dir)
 project_map = nb_map(nbs_dir)
 report = review_nb(nbs_dir)
 assert project_map.notebooks and arch.counts["library"] and report.ok
-arch
+Markdown(arch._repr_markdown_())
 ```
 
-**Architecture** `nbskill` — 9 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 416 symbols, 1487 edges
+**Architecture** `nbskill` — 10 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 441 symbols, 1569 edges
 
 | Module | Layer | In | Out | Title |
 |--- |--- |--- |--- |--- |
-| `ship/00_core.ipynb` | L0 | 10 | 0 | Core |
+| `ship/00_core.ipynb` | L0 | 11 | 0 | Core |
 | `ship/02_graph.ipynb` | L2 | 7 | 2 | Project graph |
 | `ship/01_state.ipynb` | L1 | 6 | 1 | State and diffs |
-| `ship/04_review.ipynb` | L4 | 4 | 4 | Structural and style review |
+| `ship/04_review.ipynb` | L4 | 4 | 5 | Structural and style review |
 | `ship/03_context.ipynb` | L3 | 3 | 3 | Context search |
 | `ship/04_execution.ipynb` | L5 | 2 | 5 | Executing notebooks |
 | `ship/02a_graph_core.ipynb` | L1 | 1 | 1 | Graph model and builder |
-| `ship/05_work.ipynb` | L6 | 1 | 4 | Creating, editing, and executing notebooks |
+| `ship/04a_review_checks.ipynb` | L1 | 1 | 1 | Extended review checks |
 
 ```mermaid
 flowchart LR
@@ -67,6 +68,7 @@ flowchart LR
     n_ship_03_context_ipynb["03_context.ipynb (L3)"]
     n_ship_04_execution_ipynb["04_execution.ipynb (L5)"]
     n_ship_04_review_ipynb["04_review.ipynb (L4)"]
+    n_ship_04a_review_checks_ipynb["04a_review_checks.ipynb (L1)"]
     n_ship_05_work_ipynb["05_work.ipynb (L6)"]
     n_ship_06_tidy_ipynb["06_tidy.ipynb (L5)"]
     n_ship_index_ipynb["index.ipynb (L0)"]
@@ -86,7 +88,9 @@ flowchart LR
     n_ship_04_review_ipynb --> n_ship_03_context_ipynb
     n_ship_04_review_ipynb --> n_ship_00_core_ipynb
     n_ship_04_review_ipynb --> n_ship_02_graph_ipynb
+    n_ship_04_review_ipynb --> n_ship_04a_review_checks_ipynb
     n_ship_04_review_ipynb --> n_ship_01_state_ipynb
+    n_ship_04a_review_checks_ipynb --> n_ship_00_core_ipynb
     n_ship_05_work_ipynb --> n_ship_00_core_ipynb
     n_ship_05_work_ipynb --> n_ship_04_execution_ipynb
     n_ship_05_work_ipynb --> n_ship_02_graph_ipynb

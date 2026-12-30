@@ -265,7 +265,7 @@ def _emit_body_cells(rest: list, cells: list, *, export: bool, explicit_all: set
     has_sections, pending, in_ch, setup = any(s for _, s, _, _ in rest), [], False, []
     flush_setup = partial(_flush_setup, cells, setup, export)
     flush_helpers = partial(_flush_helpers, cells, pending, export, explicit_all)
-    for node, sec, comments, raw in rest:  # chkstyle: ignore - One ordered pass shares pending helpers and chapter state.
+    for node, sec, comments, raw in rest:
         if _is_main_guard(node):
             flush_setup()
             flush_helpers('Helpers')

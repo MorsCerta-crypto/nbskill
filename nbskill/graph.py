@@ -12,6 +12,7 @@ from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from fastcore.basics import patch
 from fastcore.nbio import read_nb
 
 from .core import (_decorator_names, _delegates_target, _imports_from_node, _md_table, _patch_receiver, cell_defs, cell_export_kind,
@@ -129,45 +130,47 @@ class ProjectGraph:
         return [e for e in self.edges if e.dst == dst and (kinds is None or e.kind in kinds)]
 
 # %% #d4a4d269
-def _graph_to_dict(g: ProjectGraph) -> dict:
+@patch
+def to_dict(self: ProjectGraph) -> dict:
     mods = {k: dict(role=m.role, title=m.title, export_modules=m.export_modules, layer=m.layer, community=m.community,
-        centrality=round(m.centrality, 4), in_degree=m.in_degree, out_degree=m.out_degree) for k, m in g.modules.items()}
+        centrality=round(m.centrality, 4), in_degree=m.in_degree, out_degree=m.out_degree) for k, m in self.modules.items()}
     syms = {k: dict(name=s.name, qualname=s.qualname, kind=s.kind, node_id=s.node_id, module=s.module, visibility=s.visibility,
         chapter=s.chapter, cell_id=s.cell_id, lineno=s.lineno, receiver=s.receiver, bases=list(s.bases),
-        delegates_to=s.delegates_to) for k, s in g.symbols.items()}
-    edges = [dict(src=e.src, dst=e.dst, kind=e.kind, confidence=e.confidence, path=e.path, cell_id=e.cell_id, lineno=e.lineno) for e in g.edges]
-    comms = [dict(id=c.id, name=c.name, hub=c.hub, nodes=c.nodes, key_symbols=c.key_symbols) for c in g.communities]
-    surp = [dict(src=a, dst=b, reason=r) for a, b, r in g.surprising]
-    return dict(root=g.root, package=g.package, modules=mods, symbols=syms, edges=edges, cycles=g.cycles, communities=comms, surprising=surp)
+        delegates_to=s.delegates_to) for k, s in self.symbols.items()}
+    edges = [dict(src=e.src, dst=e.dst, kind=e.kind, confidence=e.confidence, path=e.path, cell_id=e.cell_id, lineno=e.lineno) for e in self.edges]
+    comms = [dict(id=c.id, name=c.name, hub=c.hub, nodes=c.nodes, key_symbols=c.key_symbols) for c in self.communities]
+    surp = [dict(src=a, dst=b, reason=r) for a, b, r in self.surprising]
+    return dict(root=self.root, package=self.package, modules=mods, symbols=syms, edges=edges, cycles=self.cycles, communities=comms, surprising=surp)
 
-def _graph_to_json(g: ProjectGraph, indent: int = 2) -> str: return json.dumps(_graph_to_dict(g), indent=indent)
+@patch
+def to_json(self: ProjectGraph, indent: int = 2) -> str: return json.dumps(self.to_dict(), indent=indent)
 
-def _graph_to_mermaid(g: ProjectGraph, level: str = "module", *, include_tests: bool = False) -> str:
+# %% #12d0849b
+@patch
+def to_mermaid(self: ProjectGraph, level: str = "module", *, include_tests: bool = False) -> str:
     lines, seen = ["flowchart LR"], set()
     if level == "community":
-        for c in g.communities: lines.append(f'    c_{c.id}["{c.name} ({len(c.nodes)} modules)"]'.replace('""', '"'))
-        for e in g.edges:
+        for c in self.communities: lines.append(f'    c_{c.id}["{c.name} ({len(c.nodes)} modules)"]'.replace('""', '"'))
+        for e in self.edges:
             if e.kind != "imports": continue
-            ma, mb = g.modules.get(e.src), g.modules.get(e.dst)
+            ma, mb = self.modules.get(e.src), self.modules.get(e.dst)
             if not ma or not mb or ma.community == mb.community or (not include_tests and (ma.role == "test" or mb.role == "test")): continue
             pair = (ma.community, mb.community)
             if pair not in seen:
                 seen.add(pair)
                 lines.append(f"    c_{pair[0]} --> c_{pair[1]}")
         return "\n".join(lines)
-    shown = {nid for nid, m in g.modules.items() if include_tests or m.role != "test"}
+    shown = {nid for nid, m in self.modules.items() if include_tests or m.role != "test"}
     lbls = _short_nb_labels(sorted(shown))
-    for nid in sorted(shown): lines.append(f'    {_mermaid_id(nid)}["{lbls[nid]} (L{g.modules[nid].layer})"]')
-    for e in g.edges:
+    for nid in sorted(shown): lines.append(f'    {_mermaid_id(nid)}["{lbls[nid]} (L{self.modules[nid].layer})"]')
+    for e in self.edges:
         if e.kind != "imports" or e.src not in shown or e.dst not in shown or (e.src, e.dst) in seen: continue
         seen.add((e.src, e.dst))
         lines.append(f"    {_mermaid_id(e.src)} --> {_mermaid_id(e.dst)}")
     return "\n".join(lines)
 
-def _graph_repr_md(g: ProjectGraph) -> str: return f"```mermaid\n{g.to_mermaid()}\n```"
-
-ProjectGraph.to_dict, ProjectGraph.to_json, ProjectGraph.to_mermaid = _graph_to_dict, _graph_to_json, _graph_to_mermaid
-ProjectGraph._repr_markdown_ = _graph_repr_md
+@patch
+def _repr_markdown_(self: ProjectGraph) -> str: return f"```mermaid\n{self.to_mermaid()}\n```"
 
 # %% #3346ff5c
 _GRAPH_CACHE = {}  # chkstyle: ignore - Scope and path classification share the following lesson.

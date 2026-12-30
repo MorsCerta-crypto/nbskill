@@ -409,8 +409,8 @@ wheels = [
 
 [[package]]
 name = "codeskill"
-version = "0.0.3"
-source = { registry = "https://pypi.ease-ai.de/simple/" }
+version = "0.0.4"
+source = { git = "https://github.com/MorsCerta-crypto/codeskill.git?tag=v0.0.4#e266156bf5c1d4beed61b402b4a768ffd98f536b" }
 dependencies = [
     { name = "fastcore" },
     { name = "fastgit" },
@@ -418,9 +418,6 @@ dependencies = [
     { name = "pyskills" },
     { name = "pyyaml" },
     { name = "ty" },
-]
-wheels = [
-    { url = "https://pypi.ease-ai.de/simple/codeskill/codeskill-0.0.3-py3-none-any.whl", hash = "sha256:5bf3aa6d2b6d813d0c2ad7d7e565d060e0ee6e386b405c9be5959d588049bdf4" },
 ]
 
 [[package]]
@@ -1452,7 +1449,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "codeskill", marker = "extra == 'types'", specifier = ">=0.0.3", index = "https://pypi.ease-ai.de/simple/" },
+    { name = "codeskill", marker = "extra == 'types'", git = "https://github.com/MorsCerta-crypto/codeskill.git?tag=v0.0.4" },
     { name = "execnb", specifier = ">=0.4.5" },
     { name = "exhash", specifier = ">=0.5.6" },
     { name = "fastaistyle", specifier = ">=0.0.36" },
@@ -1464,7 +1461,7 @@ provides-extras = ["types"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "codeskill", specifier = ">=0.0.3", index = "https://pypi.ease-ai.de/simple/" },
+    { name = "codeskill", git = "https://github.com/MorsCerta-crypto/codeskill.git?tag=v0.0.4" },
     { name = "ipykernel", specifier = ">=7.4.0" },
     { name = "jupyter", specifier = ">=1.1.1" },
     { name = "pre-commit", specifier = ">=4.7.0" },

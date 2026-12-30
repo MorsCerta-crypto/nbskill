@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-types = ["codeskill>=0.0.3"]
+types = ["codeskill>=0.0.4"]
 
 [project.urls]
 Repository = "https://github.com/MorsCerta-crypto/nbskill"
@@ -69,7 +69,7 @@ nav-links = [
 
 [dependency-groups]
 dev = [
-    "codeskill>=0.0.3",
+    "codeskill>=0.0.4",
     "ipykernel>=7.4.0",
     "jupyter>=1.1.1",
     "pre-commit>=4.7.0",
@@ -83,10 +83,5 @@ skip_paths = ["nbskill/_modidx.py"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-[[tool.uv.index]]
-name = "ease"
-url = "https://pypi.ease-ai.de/simple/"
-explicit = true
-
 [tool.uv.sources]
-codeskill = { index = "ease" }
+codeskill = { git = "https://github.com/MorsCerta-crypto/codeskill.git", tag = "v0.0.4" }

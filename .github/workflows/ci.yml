@@ -28,3 +28,5 @@ jobs:
           install: |
             uv sync --locked
             echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Build Fastship documentation
+        run: .venv/bin/ship-docs --strict

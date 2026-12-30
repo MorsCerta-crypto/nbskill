@@ -23,3 +23,8 @@ jobs:
     steps:
       - id: docs
         uses: AnswerDotAI/workflows/ship-docs@master
+        with:
+          fastship: ''
+          install: |
+            uv sync --locked
+            echo "$PWD/.venv/bin" >> "$GITHUB_PATH"

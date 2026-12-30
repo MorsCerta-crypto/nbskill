@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from execnb.shell import CaptureShell
 from fastcore.nbio import does_cell_eval, fm_default_eval, nb_frontmatter, read_nb, write_nb
-from .core import _parse_ast, cell_source, chapters, find_cell_idx, notebook_paths, project_root, source_hash, track_usage
+from .core import _parse_ast, cell_source, chapter_index_map, chapters, find_cell_idx, notebook_paths, project_root, source_hash, track_usage
 from .state import notebook_state
 
 # %% #484c2c85
@@ -197,7 +197,7 @@ def exec_nb(
             timeout=timeout, max_output_chars=max_output_chars, trace_on_error=trace_on_error)
     nb = read_nb(p)
     end, default_eval = _end_index(nb, chapter, through), fm_default_eval(nb_frontmatter(nb))
-    ch_map = {i: ch.title for ch in chapters(nb) for i in range(ch.start, ch.end)}
+    ch_map = chapter_index_map(nb)
     root_str = str(project_root(p))
     added_path = root_str not in sys.path
     if added_path: sys.path.insert(0, root_str)

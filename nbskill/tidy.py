@@ -18,9 +18,9 @@ from fastcore.meta import delegates
 from fastcore.nbio import mk_cell, read_nb, validate_nb, write_nb
 
 from .core import (_has_assertion, _parse_ast, cell_defs, cell_directives, cell_imports, cell_source, heading_info, is_eval_false,
-    is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, strip_directives, track_usage)
+    chapter_index_map, is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, rel_path, strip_directives, track_usage)
 from .graph import nb_graph
-from .review import _cell_lnhash, _chapter_map, _is_import_stmt, _rel
+from .review import _cell_lnhash, _is_import_stmt
 from .state import nb_diff_lines
 
 # %% #55f34547
@@ -320,7 +320,7 @@ def _find_test_seeds(nb_path: Path, pub_syms: set[str], tests_root: Path | None)
     for tf in test_files:
         try: tree = _parse_ast(tf.read_text(encoding="utf-8", errors="replace"))
         except SyntaxError: continue
-        rel = _rel(tf, root)
+        rel = rel_path(tf, root)
         for node in (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")):
             refs = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
             for sym in sorted(pub_syms & refs): seeds.setdefault(sym, []).append(TestSeed(sym, node.name, rel, node.lineno, node.end_lineno or node.lineno))
@@ -365,7 +365,7 @@ def narrative_plan(
     p = Path(path).expanduser()
     nb = read_nb(p)
     _, narr_cells, *_ = chk_core._notebook_cells(nb, str(p))
-    ch_map, id_to_idx = _chapter_map(nb), {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
+    ch_map, id_to_idx = chapter_index_map(nb), {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
     scores = {c["id"]: chk_core._statement_score(c) for c in narr_cells if c is not None}
     runs, long_ex = [], []
     for iss in chk_core.check_nb(nb, str(p)):
@@ -393,5 +393,5 @@ def narrative_skip_list(
     "Return sorted relative notebook paths under `root` that still trigger `chkstyle` narrative rules."
     p = Path(root).expanduser()
     base = project_root(p)
-    return sorted(_rel(nb_p, base) for nb_p in notebook_paths(p)
+    return sorted(rel_path(nb_p, base) for nb_p in notebook_paths(p)
         if any(i.rule in chk_core.NB_NARRATIVE_RULES for i in chk_core.check_nb(read_nb(nb_p), str(nb_p))))

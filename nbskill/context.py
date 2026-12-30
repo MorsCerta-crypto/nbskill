@@ -12,11 +12,11 @@ import ast, difflib, re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastcore.nbio import read_nb
 from fastcore.tools import lnhash
 
 from .core import (_has_assertion, _md_table, cell_defs, cell_directives, cell_source, chapters, directive_enabled,
-    exported_py_path, heading_info, is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, source_hash, strip_directives, track_usage)
+    exported_py_path, heading_info, is_exported, is_hidden, nb_title_subtitle, notebook_cache, notebook_paths, parse_cell_ast,
+    project_root, read_nb_cached, rel_path, source_hash, strip_directives, track_usage)
 from .graph import nb_graph
 from .state import cell_dependencies, notebook_state
 
@@ -145,7 +145,7 @@ def _notebook_class_index(nb, known):
 @track_usage
 def cell_semantics(path) -> list[CellSemantics]:
     "Derive overlapping roles and local relationships from a notebook path or loaded notebook."
-    nb = read_nb(path) if isinstance(path, (str, Path)) else path
+    nb = read_nb_cached(path) if isinstance(path, (str, Path)) else path
     rows = [CellSemantics(str(c.get("id", f"cell-{i}")), defines=_semantic_definitions(c)) for i, c in enumerate(nb.cells)]
     known = {name for row in rows for name in row.defines}
     classes, factories, unique_methods = _notebook_class_index(nb, known)
@@ -219,20 +219,6 @@ class ProjectMap:
         return _md_table(["Notebook", "Title", "Chapters", "Symbols", "Hidden", "Export"], rows)
 
 # %% #743d064a
-def _title_and_subtitle(nb) -> tuple[str, str]:
-    title, sub = "", ""
-    for c in nb.cells[:6]:
-        if c.get("cell_type") != "markdown": continue
-        for line in cell_source(c).splitlines():
-            s = line.strip()
-            if not title and s.startswith("# "): title = s[2:].strip()
-            elif not sub and s.startswith(">"): sub = s[1:].strip()
-    return title or "(untitled)", sub
-
-def _rel_label(p: Path, root: Path) -> str:
-    try: return p.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError: return str(p)
-
 @track_usage
 def nb_map(
     path: str | Path = ".",  # Project root, notebooks directory, or single notebook
@@ -244,18 +230,18 @@ def nb_map(
     root = project_root(p)
     entries = []
     for nb_path in notebook_paths(p):
-        nb = read_nb(nb_path)
-        title, sub = _title_and_subtitle(nb)
+        nb = read_nb_cached(nb_path)
+        title, sub = nb_title_subtitle(nb)
         code_cells = [c for c in nb.cells if c.get("cell_type") == "code"]
         hidden = sum(is_hidden(c) for c in code_cells)
         exp_py = exported_py_path(nb_path, nb)
-        exp_label = _rel_label(exp_py, root) if exp_py else None
+        exp_label = rel_path(exp_py, root) if exp_py else None
         chaps = [ChapterSummary(ch.title, ch.start, ch.end, ch.defs) for ch in chapters(nb) if ch.title != "Notebook head" or ch.defs]
         semantics = cell_semantics(nb)
         for ch in chaps:
             ch.roles = {role: sum(role in s.roles for s in semantics[ch.start:ch.end])
                 for role in sorted({role for s in semantics[ch.start:ch.end] for role in s.roles})}
-        entries.append(NotebookSummary(_rel_label(nb_path, root), title, sub, exp_label, len(nb.cells), len(code_cells), hidden, chaps))
+        entries.append(NotebookSummary(rel_path(nb_path, root), title, sub, exp_label, len(nb.cells), len(code_cells), hidden, chaps))
     return ProjectMap(str(p), entries, brief=brief)
 
 # %% #cfc65e54
@@ -333,7 +319,7 @@ def chapter_context(
 ) -> ChapterContext:
     "Return one H2 chapter in reading order with cell IDs, hashes, and freshness."
     p = Path(path).expanduser()
-    nb = read_nb(p)
+    nb = read_nb_cached(p)
     chaps = chapters(nb)
     needle = chapter.strip().lower()
     matched = [ch for ch in chaps if ch.title.lower() == needle] or [ch for ch in chaps if needle in ch.title.lower()]
@@ -444,9 +430,9 @@ def _find_callers(short_name: str, scope: Path, def_ids: set) -> list[CallerRef]
     root = project_root(scope)
     refs = []
     for nb_path in notebook_paths(scope):
-        nb = read_nb(nb_path)
+        nb = read_nb_cached(nb_path)
         chaps = chapters(nb)
-        rel = _rel_label(nb_path, root)
+        rel = rel_path(nb_path, root)
         for idx, cell in enumerate(nb.cells):
             cid = str(cell.get("id", f"cell-{idx}"))
             if (str(nb_path.resolve()), cid) in def_ids: continue
@@ -496,7 +482,7 @@ def _resolve_nb_target(nb_part: str, scope_path: Path) -> Path:
 def _collect_symbol_hits(search_path: Path, sym: str):
     all_names, hits = set(), []
     for nb_path in notebook_paths(search_path):
-        nb = read_nb(nb_path)
+        nb = read_nb_cached(nb_path)
         for idx, cell in enumerate(nb.cells):
             for d in cell_defs(cell):
                 all_names.update((f"{d.receiver}.{d.name}" if d.receiver else d.name, d.name))
@@ -530,6 +516,7 @@ def _symbol_local_cells(nb, chaps, chap, def_idxs, sym, short_name, semantics, s
 
 # %% #028cd279
 @track_usage
+@notebook_cache()
 def symbol_context(
     target: str,  # Symbol name (e.g. `diff_nb`, `Box.label`) or `notebook.ipynb#symbol`
     scope: str | Path = ".",  # Directory or notebook to search
@@ -549,8 +536,8 @@ def symbol_context(
     defs = [_cell_view(c, i, st_map, False, semantics[i]) for p, _, i, c in hits if p.resolve() == nb_path.resolve()]
     def_idxs, root = {d.cell_idx for d in defs}, project_root(nb_path)
     intro, expl, ex_local, test_local, ex_dist = _symbol_local_cells(nb, chaps, chap, def_idxs, sym, short_name, semantics, st_map)
-    eff_scope, rel_nb = (scope_path if scope_path.exists() else nb_path.parent), _rel_label(nb_path, root)
-    other_defs = sorted({f"{_rel_label(p, root)}#{c.get('id', i)}" for p, _, i, c in hits if p.resolve() != nb_path.resolve()})
+    eff_scope, rel_nb = (scope_path if scope_path.exists() else nb_path.parent), rel_path(nb_path, root)
+    other_defs = sorted({f"{rel_path(p, root)}#{c.get('id', i)}" for p, _, i, c in hits if p.resolve() != nb_path.resolve()})
     g_callers, callees, patches, rels = _graph_symbol_details(eff_scope, rel_nb, sym, short_name, {d.cell_id for d in defs})
     seen_c = {(r.path, r.cell_id, r.lineno) for r in g_callers}
     callers = g_callers + [r for r in _find_callers(short_name, eff_scope, {(str(nb_path.resolve()), d.cell_id) for d in defs})
@@ -630,7 +617,7 @@ def search_nb(  # chkstyle: ignore - One bounded traversal implements the search
     need_sem = bool(role or class_name or symbol or relation)
     rel_fields = (relation,) if relation else ("defines", "describes", "demonstrates", "tests")
     for nb_path in _candidate_notebooks(p, rx_pat):
-        nb, rel = read_nb(nb_path), _rel_label(nb_path, root)
+        nb, rel = read_nb_cached(nb_path), rel_path(nb_path, root)
         sem_rows = cell_semantics(nb) if need_sem else None
         for ch in chapters(nb):
             if chapter and chapter.lower() not in ch.title.lower(): continue

@@ -11,14 +11,15 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastcore.nbio import fm_default_eval, nb_frontmatter, read_nb
+from fastcore.nbio import fm_default_eval, nb_frontmatter
 from fastcore.tools import lnhash
 from fastship.diff import changed_cells
 
 from .context import cell_semantics
 from .core import (_md_table, _parse_ast, cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
-    clean_python_source, notebook_default_exp, notebook_export_targets, notebook_paths, package_name, parse_cell_ast, project_root, track_usage)
+    chapter_index_map, clean_python_source, notebook_cache, notebook_default_exp, notebook_export_targets, notebook_paths,
+    package_name, parse_cell_ast, project_root, read_nb_cached, rel_path, track_usage)
 from .graph import ProjectGraph, _qual_mod, _resolve_import_mod, nb_graph
 from .state import cell_dependencies
 
@@ -114,20 +115,10 @@ def _cell_lnhash(cell, lineno: int = 0) -> str:
     return lnhash(idx, lines[idx - 1])
 
 # %% #94c0f217
-def _rel(nb_path: Path, root: Path) -> str:
-    try: return nb_path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError: return str(nb_path)
-
 def _diag(code: str, category: str, path: str, msg: str, *, cell=None, chapter: str = "",
     lineno: int = 0, hint: str = "", severity: str = "warning", source: str = "nbskill") -> Diagnostic:
     cid = str(cell.get("id", "")) if cell is not None else ""
     return Diagnostic(code, category, severity, path, msg, cid, chapter, lineno, hint, source, _cell_lnhash(cell, lineno))
-
-def _chapter_map(nb) -> dict[int, str]:
-    mapping = {}
-    for ch in chapters(nb):
-        for i in range(ch.start, ch.end): mapping[i] = ch.title
-    return mapping
 
 # %% #68deb4bb
 def _heading_problems(nb, rel: str, ch_map: dict[int, str]) -> list[Diagnostic]:
@@ -430,7 +421,7 @@ def _collect_project_refs(g: ProjectGraph) -> tuple[dict, set, dict]:
         p, node_refs = Path(mod.abs_path), refs_by_node[mod.id]
         if not p.is_file(): continue
         if p.suffix == ".ipynb":
-            for cell in read_nb(p).cells:
+            for cell in read_nb_cached(p).cells:
                 if cell.get("cell_type") != "code": continue
                 tree, _ = parse_cell_ast(cell)
                 if tree is not None: _scan_refs(tree, not is_exported(cell), node_refs, test_refs, cls_members)
@@ -461,7 +452,7 @@ def _exercised_symbols(g: ProjectGraph, test_refs: set) -> set[str]:
 # %% #ba7ba33c
 def _notebook_link_problems(nb, p, root, rel, seen):
     problems = []
-    ch_map = _chapter_map(nb)
+    ch_map = chapter_index_map(nb)
     for idx, cell in enumerate(nb.cells):
         if cell.get("cell_type") != "markdown": continue
         src, ch = cell_source(cell), ch_map.get(idx, "")
@@ -495,7 +486,7 @@ def _stale_doc_problems(g: ProjectGraph, root: Path, cls_members: dict) -> list[
         if not rel.endswith(".ipynb"): continue
         p = Path(mod.abs_path)
         if not p.is_file(): continue
-        nb = read_nb(p)
+        nb = read_nb_cached(p)
         problems.extend(_notebook_link_problems(nb, p, root, rel, seen))
         for ref, cid, ch in g.doc_refs.get(rel, ()):
             key = (rel, cid, ref)
@@ -596,7 +587,7 @@ def _architecture_problems(g: ProjectGraph, root: Path, *, check_orphans: bool =
         for py_path in generated_py_paths(root / g.package):
             owner_ref = generated_owner_ref(py_path)
             if owner_ref is not None and not owner_ref.is_file():
-                problems.append(_diag("orphan-generated-py", "architecture", _rel(py_path, root),
+                problems.append(_diag("orphan-generated-py", "architecture", rel_path(py_path, root),
                     f"Generated module `{py_path.name}` points to missing notebook `{owner_ref.name}`", hint="Remove the stale generated module or restore its source notebook"))
     for src, _, reason in g.surprising:
         if reason.startswith("layer inversion"):
@@ -620,7 +611,7 @@ def _run_chkstyle(nb_path: Path, nb, rel: str, ch_map: dict[int, str], id_to_idx
     try: from chkstyle import core as chk_core
     except ModuleNotFoundError: return []
     found = []
-    for item in chk_core.check_notebook(str(nb_path)):
+    for item in chk_core.check_nb(nb, str(nb_path)):
         if isinstance(item, tuple):
             cell_path, lineno, rule, raw_msg, *_ = item
             cid = (m.group(1) if (m := _CELL_ID_TAG_RE.search(cell_path)) else "")
@@ -667,6 +658,7 @@ def _type_problems(path: Path, reviewed: dict) -> list[Diagnostic]:
 
 # %% #d8ecc1c5
 @track_usage  # chkstyle: ignore - Aggregate the independent checks before the complete review example.
+@notebook_cache()
 def review_nb(
     path: str | Path = ".",  # Notebook or directory to review
     *,
@@ -689,10 +681,10 @@ def review_nb(
     multi_owner = {m for m, nbs in graph.mod_to_nodes.items() if len(nbs) > 1} if graph else None
     reviewed = {}
     for nb_path in notebook_paths(p):
-        rel = _rel(nb_path, root)
+        rel = rel_path(nb_path, root)
         if skip_pats and _skip_path(rel, skip_pats): continue
-        nb = read_nb(nb_path)
-        ch_map = _chapter_map(nb)
+        nb = read_nb_cached(nb_path)
+        ch_map = chapter_index_map(nb)
         id_to_idx = {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
         reviewed[rel] = {cid: ch_map.get(idx, "") for cid, idx in id_to_idx.items()}
         diags.extend(_structure_problems(nb_path, nb, rel, ch_map, multi_owner_mods=multi_owner))

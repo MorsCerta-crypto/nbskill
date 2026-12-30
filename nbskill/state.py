@@ -10,9 +10,9 @@ import ast, builtins, difflib, json, subprocess, symtable, warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastcore.nbio import dict2nb, does_cell_eval, fm_default_eval, nb_frontmatter, read_nb
+from fastcore.nbio import dict2nb, does_cell_eval, fm_default_eval, nb_frontmatter
 
-from .core import _md_table, cell_source, chapters, clean_python_source, project_root, source_hash, track_usage
+from .core import _md_table, cell_source, chapters, clean_python_source, project_root, read_nb_cached, source_hash, track_usage
 
 # %% #a768b5f5
 @dataclass
@@ -116,7 +116,7 @@ def _propagate_staleness(records):
 def notebook_state(path: str | Path) -> NotebookState:
     "Return execution freshness and likely downstream staleness for `path` without running code."
     p = Path(path).expanduser()
-    nb = read_nb(p)
+    nb = read_nb_cached(p)
     default_eval = fm_default_eval(nb_frontmatter(nb))
     records, providers = [], {}
     for idx, cell in enumerate(nb.cells):
@@ -174,7 +174,7 @@ def diff_nb(
     "Return a cell-level unified diff with semantic metadata, without JSON or output noise."
     p = Path(path).expanduser()
     nb_a = _git_nb(p, ref_a) if ref_a else None
-    nb_b = _git_nb(p, ref_b) if ref_b else (read_nb(p) if p.is_file() else None)
+    nb_b = _git_nb(p, ref_b) if ref_b else (read_nb_cached(p) if p.is_file() else None)
     lines_a = nb_diff_lines(nb_a, include_markdown=include_markdown) if nb_a else []
     lines_b = nb_diff_lines(nb_b, include_markdown=include_markdown) if nb_b else []
     label_a, label_b = f"{ref_a or 'empty'}:{p.name}", f"{ref_b or 'worktree'}:{p.name}"

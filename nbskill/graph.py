@@ -13,11 +13,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastcore.basics import patch
-from fastcore.nbio import read_nb
-
 from .core import (_decorator_names, _parse_ast, _delegates_target, _imports_from_node, _md_table, _patch_receiver, cell_defs, cell_export_kind,
     cell_export_module, cell_imports, cell_source, chapters, handwritten_py_paths, is_exported, notebook_default_exp, notebook_export_targets,
-    notebook_paths, package_name, parse_cell_ast, project_root, track_usage)
+    chapter_index_map, nb_title_subtitle, notebook_paths, package_name, parse_cell_ast, project_root, read_nb_cached, rel_path, track_usage)
 
 # %% #1d384705
 _BACKTICK_REF_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)`")  # chkstyle: ignore - Node records form one graph schema; the serialization lesson follows the complete schema.
@@ -174,20 +172,6 @@ def _repr_markdown_(self: ProjectGraph) -> str: return f"```mermaid\n{self.to_me
 
 # %% #3346ff5c
 _GRAPH_CACHE = {}  # chkstyle: ignore - Scope and path classification share the following lesson.
-
-def _rel_str(p: Path, root: Path) -> str:
-    try: return p.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError: return str(p)
-
-def _nb_title_sub(nb) -> tuple[str, str]:
-    title, sub = "", ""
-    for c in nb.cells[:6]:
-        if c.get("cell_type") != "markdown": continue
-        for line in cell_source(c).splitlines():
-            s = line.strip()
-            if not title and s.startswith("# "): title = s[2:].strip()
-            elif not sub and s.startswith(">"): sub = s[1:].strip()
-    return title or "(untitled)", sub
 
 def _py_role_and_mod(rel: str, pkg: str | None) -> tuple[str, str]:
     parts = Path(rel).parts
@@ -452,10 +436,10 @@ def _index_notebook_cells(g: ProjectGraph, rel: str, nb, ch_by_idx: dict, defaul
 def _index_notebooks(g: ProjectGraph, root: Path, nb_files: list[Path], pkg: str | None = None) -> dict:
     raw_cells, pkg = {}, (g.package if pkg is None else pkg)
     for np in nb_files:
-        nb, rel = read_nb(np), _rel_str(np, root)
-        title, sub = _nb_title_sub(nb)
+        nb, rel = read_nb_cached(np), rel_path(np, root)
+        title, sub = nb_title_subtitle(nb)
         chaps = chapters(nb)
-        ch_by_idx = {i: ch.title for ch in chaps for i in range(ch.start, ch.end)}
+        ch_by_idx = chapter_index_map(nb)
         targets, default_exp = notebook_export_targets(np, nb), notebook_default_exp(nb)
         exp_mods = sorted({_qual_mod(pkg, m) for m in targets})
         g.modules[rel] = ModuleNode(rel, str(np.resolve()), "library" if exp_mods else "unexported_nb", title, sub, exp_mods,
@@ -469,11 +453,11 @@ def _index_notebooks(g: ProjectGraph, root: Path, nb_files: list[Path], pkg: str
 def _index_py_files(g: ProjectGraph, root: Path, py_files: list[Path], pkg: str | None = None, sub_root: Path | None = None) -> dict:
     raw_pys, pkg, base_root = {}, (g.package if pkg is None else pkg), (sub_root or root)
     for pp in py_files:
-        rel = _rel_str(pp, root)
+        rel = rel_path(pp, root)
         if rel in g.modules: continue
         try: tree = _parse_ast(pp.read_text(encoding="utf-8", errors="replace"))
         except SyntaxError: continue
-        role, mod = _py_role_and_mod(_rel_str(pp, base_root), pkg)
+        role, mod = _py_role_and_mod(rel_path(pp, base_root), pkg)
         g.modules[rel] = ModuleNode(rel, str(pp.resolve()), role, pp.stem, "", [mod] if mod else [], [], 0)
         if mod: g.mod_to_nodes.setdefault(mod, []).append(rel)
         defs, imps = _py_defs_and_imports(tree)

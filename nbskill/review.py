@@ -16,7 +16,7 @@ from fastcore.tools import lnhash
 from fastship.diff import changed_cells
 
 from .context import cell_semantics
-from .core import (_md_table, cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
+from .core import (_md_table, _parse_ast, cell_defs, cell_export_module, cell_export_override, cell_imports, cell_source, chapters,
     generated_owner_ref, generated_py_paths, heading_info, is_eval_false, is_exported, is_hidden,
     clean_python_source, notebook_default_exp, notebook_export_targets, notebook_paths, package_name, parse_cell_ast, project_root, track_usage)
 from .graph import ProjectGraph, _qual_mod, _resolve_import_mod, nb_graph
@@ -161,7 +161,7 @@ def _is_import_stmt(node) -> bool: return isinstance(node, (ast.Import, ast.Impo
 def _norm_export_ast(src: str, cur_mod: str) -> str | None:
     cleaned = clean_python_source(src)
     if not cleaned or not cleaned.strip(): return ""
-    try: tree = ast.parse(cleaned)
+    try: tree = _parse_ast(cleaned)
     except SyntaxError: return None
     stmts = []
     for node in tree.body:
@@ -435,7 +435,7 @@ def _collect_project_refs(g: ProjectGraph) -> tuple[dict, set, dict]:
                 tree, _ = parse_cell_ast(cell)
                 if tree is not None: _scan_refs(tree, not is_exported(cell), node_refs, test_refs, cls_members)
         elif p.suffix == ".py":
-            try: tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
+            try: tree = _parse_ast(p.read_text(encoding="utf-8", errors="replace"))
             except SyntaxError: continue
             _scan_refs(tree, mod.role == "test", node_refs, test_refs, cls_members)
     for s in g.symbols.values():

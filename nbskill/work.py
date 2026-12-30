@@ -16,7 +16,7 @@ from pathlib import Path
 
 from fastcore.nbio import mk_cell, new_nb, read_nb, validate_nb, write_nb
 
-from .core import (cell_defs, cell_directives, cell_source, chapters, find_cell_idx, generated_owner,
+from .core import (_parse_ast, cell_defs, cell_directives, cell_source, chapters, find_cell_idx, generated_owner,
     is_exported, is_generated_py, notebook_default_exp, package_name, parse_cell_ast, parse_cells, project_root, source_hash, strip_directives, track_usage)
 from fastship.config import find_pkg_path, ship_src_dir
 
@@ -302,7 +302,7 @@ def _python_items(body, lines, doc_end, module_parts, export):
 
 # %% #d039d3b0
 def _python_header(source, default_exp, title, subtitle):
-    tree = ast.parse(source)
+    tree = _parse_ast(source)
     body = list(tree.body)
     mod_doc, doc_end = ast.get_docstring(tree, clean=True) or '', 0
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):

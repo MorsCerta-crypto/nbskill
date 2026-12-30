@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from execnb.shell import CaptureShell
 from fastcore.nbio import does_cell_eval, fm_default_eval, nb_frontmatter, read_nb, write_nb
-from .core import cell_source, chapters, find_cell_idx, notebook_paths, project_root, source_hash, track_usage
+from .core import _parse_ast, cell_source, chapters, find_cell_idx, notebook_paths, project_root, source_hash, track_usage
 from .state import notebook_state
 
 # %% #484c2c85
@@ -135,7 +135,7 @@ def _exec_nb_subprocess(nb_path: Path, py_exe: Path, **opts) -> ExecResult:
 def _trace_failure(shell, src: str) -> str:
     try: from tracefunc import tracefunc
     except ModuleNotFoundError: return ""
-    try: tree = ast.parse(src)
+    try: tree = _parse_ast(src)
     except SyntaxError: return ""
     target = None
     for node in ast.walk(tree):

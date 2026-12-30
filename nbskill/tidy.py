@@ -17,7 +17,7 @@ from chkstyle import core as chk_core
 from fastcore.meta import delegates
 from fastcore.nbio import mk_cell, read_nb, validate_nb, write_nb
 
-from .core import (_has_assertion, cell_defs, cell_directives, cell_imports, cell_source, heading_info, is_eval_false,
+from .core import (_has_assertion, _parse_ast, cell_defs, cell_directives, cell_imports, cell_source, heading_info, is_eval_false,
     is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, strip_directives, track_usage)
 from .graph import nb_graph
 from .review import _cell_lnhash, _chapter_map, _is_import_stmt, _rel
@@ -83,7 +83,7 @@ def _parse_code_body(cell) -> tuple:
     lines = cell_source(cell).splitlines()
     i = next((k for k, ln in enumerate(lines) if ln.strip() and not _DIR_RE.match(ln)), len(lines))
     dirs, body = [ln for ln in lines[:i] if _DIR_RE.match(ln)], lines[i:]
-    try: return dirs, body, ast.parse("\n".join(body)) if any(l.strip() for l in body) else None
+    try: return dirs, body, _parse_ast("\n".join(body)) if any(l.strip() for l in body) else None
     except SyntaxError: return dirs, body, None
 
 def _stmt_chunks(code_lines: list[str], body: list) -> list:
@@ -173,7 +173,7 @@ def _rewrite_method_for_patch(code_lines: list[str], node, cls_name: str, as_pro
     body = [out[ln - 1][node.col_offset:] if pad and ln not in str_cont and out[ln - 1].startswith(pad) else out[ln - 1]
         for ln in range(node.lineno, node.end_lineno + 1)]
     src = f"{'@patch(as_prop=True)' if as_prop else '@patch'}\n" + "\n".join(body).strip("\n")
-    ast.parse(src)
+    _parse_ast(src)
     return src
 
 # %% #f64e134c
@@ -192,7 +192,7 @@ def _extract_patch_class(cell, path: str, reserved: set[str] | None = None) -> t
     drop = {ln for n, _ in extracts for ln in range(min([n.lineno, *(d.lineno for d in n.decorator_list)]), n.end_lineno + 1)}
     kept = [ln for idx, ln in enumerate(code_lines, 1) if idx not in drop] + (["    pass"] if len(extracts) == len(cls.body) else [])
     cls_src = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip("\n")
-    ast.parse(cls_src)
+    _parse_ast(cls_src)
     patches = [_make_split_cell(cell, _rewrite_method_for_patch(code_lines, n, cls.name, ap), dirs, first=False) for n, ap in extracts]
     return [_make_split_cell(cell, cls_src, dirs, first=True)] + patches, [(cls.name, n.name) for n, _ in extracts]
 
@@ -229,7 +229,7 @@ def _patch_pass(nb, path: str, actions: list[str]) -> list:
 # %% #34ee55fb
 def _verify_export_equiv(orig, draft, extracted: list):
     exp_src = lambda nb: "\n\n".join(b for c in nb.cells if is_exported(c) and (b := strip_directives(cell_source(c)).strip()))
-    before_tree, after_tree = ast.parse(exp_src(orig)), ast.parse(exp_src(draft))
+    before_tree, after_tree = _parse_ast(exp_src(orig)), _parse_ast(exp_src(draft))
     if not extracted:
         if ast.dump(before_tree) != ast.dump(after_tree): raise RuntimeError("tidy_nb altered exported Python AST")
         return
@@ -318,7 +318,7 @@ def _find_test_seeds(nb_path: Path, pub_syms: set[str], tests_root: Path | None)
         else sorted(Path(m.abs_path) for m in nb_graph(root).modules.values() if m.role == "test" and Path(m.abs_path).is_file()))
     seeds = {}
     for tf in test_files:
-        try: tree = ast.parse(tf.read_text(encoding="utf-8", errors="replace"))
+        try: tree = _parse_ast(tf.read_text(encoding="utf-8", errors="replace"))
         except SyntaxError: continue
         rel = _rel(tf, root)
         for node in (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")):

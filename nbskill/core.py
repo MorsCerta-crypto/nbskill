@@ -12,7 +12,7 @@ __all__ = ['cell_source', 'source_hash', 'find_cell_idx', 'cell_directives', 'di
            'generated_py_paths', 'handwritten_py_paths']
 
 # %% #8315ec5f
-import ast, hashlib, inspect, json, os, re, time, tomllib
+import ast, hashlib, inspect, json, os, re, time, tomllib, warnings
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import wraps
@@ -137,12 +137,17 @@ def clean_python_source(src: str) -> str | None:
     return "\n".join(out)
 
 # %% #fcefa8e3
+def _parse_ast(src: str) -> ast.Module:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        return ast.parse(src)
+
 def parse_cell_ast(cell) -> tuple[ast.Module | None, SyntaxError | None]:
     "Parse a code cell into `(tree, syntax_error)`; non-code and magic cells return `(None, None)`."
     if cell.get("cell_type") != "code": return None, None
     cleaned = clean_python_source(cell_source(cell))
     if not cleaned or not cleaned.strip(): return None, None
-    try: return ast.parse(cleaned), None
+    try: return _parse_ast(cleaned), None
     except SyntaxError as exc: return None, exc
 
 # %% #6db4f443

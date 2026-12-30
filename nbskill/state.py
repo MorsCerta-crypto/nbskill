@@ -6,7 +6,7 @@
 __all__ = ['CellState', 'NotebookState', 'cell_dependencies', 'notebook_state', 'nb_diff_lines', 'diff_nb']
 
 # %% #8ad9a945
-import ast, builtins, difflib, json, subprocess, symtable
+import ast, builtins, difflib, json, subprocess, symtable, warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -89,8 +89,10 @@ def cell_dependencies(cell) -> tuple[list, list, list]:
     cleaned = clean_python_source(cell_source(cell))
     if not cleaned or not cleaned.strip(): return [], [], []
     try:
-        tree = ast.parse(cleaned)
-        table = symtable.symtable(cleaned, f"<cell {cell.get('id', '')}>", "exec")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(cleaned)
+            table = symtable.symtable(cleaned, f"<cell {cell.get('id', '')}>", "exec")
     except SyntaxError: return [], [], ["syntax-error"]
     syms = table.get_symbols()
     defines = sorted({s.get_name() for s in syms if s.is_assigned() or s.is_imported() or s.is_namespace()})

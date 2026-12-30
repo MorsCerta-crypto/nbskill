@@ -15,7 +15,7 @@ from pathlib import Path
 from fastcore.basics import patch
 from fastcore.nbio import read_nb
 
-from .core import (_decorator_names, _delegates_target, _imports_from_node, _md_table, _patch_receiver, cell_defs, cell_export_kind,
+from .core import (_decorator_names, _parse_ast, _delegates_target, _imports_from_node, _md_table, _patch_receiver, cell_defs, cell_export_kind,
     cell_export_module, cell_imports, cell_source, chapters, handwritten_py_paths, is_exported, notebook_default_exp, notebook_export_targets,
     notebook_paths, package_name, parse_cell_ast, project_root, track_usage)
 
@@ -471,7 +471,7 @@ def _index_py_files(g: ProjectGraph, root: Path, py_files: list[Path], pkg: str 
     for pp in py_files:
         rel = _rel_str(pp, root)
         if rel in g.modules: continue
-        try: tree = ast.parse(pp.read_text(encoding="utf-8", errors="replace"))
+        try: tree = _parse_ast(pp.read_text(encoding="utf-8", errors="replace"))
         except SyntaxError: continue
         role, mod = _py_role_and_mod(_rel_str(pp, base_root), pkg)
         g.modules[rel] = ModuleNode(rel, str(pp.resolve()), role, pp.stem, "", [mod] if mod else [], [], 0)

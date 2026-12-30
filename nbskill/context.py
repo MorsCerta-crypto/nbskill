@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastcore.tools import lnhash
 
-from .core import (_decorator_names, _has_assertion, _md_table, _parse_ast, cell_defs, cell_directives, cell_export_kind,
+from .core import (_decorator_names, _has_assertion, _md_table, _parse_ast, cell_defs, cell_directives, cell_export_kind, cell_imports,
     cell_source, chapters, directive_enabled, exported_py_path, handwritten_py_paths, heading_info, is_exported, is_hidden,
     nb_title_subtitle, notebook_cache, notebook_paths, parse_cell_ast, project_root, read_nb_cached, rel_path,
     source_hash, source_lnhash, strip_directives, track_usage)
@@ -274,9 +274,16 @@ class ChapterContext:
     path: str
     title: str
     cells: list[CellView]
+    available_imports: list[str] = field(default_factory=list)
+    prior_helpers: list[str] = field(default_factory=list)
+    test_fixtures: list[str] = field(default_factory=list)
 
     def __str__(self) -> str:
         out = [f"# {self.path} :: {self.title}"]
+        if self.available_imports or self.prior_helpers or self.test_fixtures:
+            out.append("\n## Available in notebook (before this chapter)")
+            for lbl, items in (("imports", self.available_imports), ("helpers", self.prior_helpers), ("fixtures", self.test_fixtures)):
+                if items: out.append(f"- {lbl}: {', '.join(items[:20])}" + (f" (+{len(items) - 20})" if len(items) > 20 else ""))
         for c in self.cells:
             tags = [f"#| {k}" if v == "true" else f"#| {k}: {v}" for k, v in c.directives.items()]
             meta = f" [{' '.join(tags)}]" if tags else ""
@@ -303,7 +310,25 @@ class BatchContext:
     def __str__(self) -> str: return "\n\n".join(str(x) for x in self.items)
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
-# %% #d11c4920
+# %% #87f9c43c
+def _prior_reuse_context(nb, before_idx: int) -> tuple:
+    imps, helpers, fixtures = [], [], []
+    for cell in nb.cells[:before_idx]:
+        if cell.get("cell_type") != "code": continue
+        for imp in cell_imports(cell):
+            if (lbl := f"{imp.module}.*" if imp.is_star else (imp.alias or imp.name or imp.module)) not in imps: imps.append(lbl)
+        exp = is_exported(cell)
+        for d in cell_defs(cell):
+            dst = helpers if exp else fixtures
+            if (qn := f"{d.receiver}.{d.name}" if d.receiver else d.name) not in dst: dst.append(qn)
+        if not exp and (tree := parse_cell_ast(cell)[0]) is not None:
+            for stmt in tree.body:
+                if isinstance(stmt, ast.Assign):
+                    for tgt in stmt.targets:
+                        if isinstance(tgt, ast.Name) and len(tgt.id) > 1 and not tgt.id.startswith("_") and tgt.id not in fixtures: fixtures.append(tgt.id)
+    return imps, helpers, fixtures
+
+# %% #f6fce397
 def _output_preview(cell, max_chars: int = 240) -> str:
     parts = []
     for o in cell.get("outputs") or []:
@@ -324,6 +349,7 @@ def _cell_view(cell, idx: int, state_map: dict, include_outputs: bool, sem=None)
     return CellView(cid, idx, cell.get("cell_type", "code"), cell_directives(cell), src, source_hash(src), st, out,
         sem.roles if sem else [], sem)
 
+# %% #d11c4920
 @track_usage
 def chapter_context(
     path: str | Path,  # Notebook path
@@ -341,7 +367,7 @@ def chapter_context(
         if not matched: raise ValueError(f"Chapter {q!r} not found in {p.name}. Available: {', '.join(ch.title for ch in chaps)}")
         chosen = matched[0]
         views = [_cell_view(c, chosen.start + i, st_map, include_outputs, semantic_rows[chosen.start + i]) for i, c in enumerate(chosen.cells)]
-        return ChapterContext(str(p), chosen.title, views)
+        return ChapterContext(str(p), chosen.title, views, *_prior_reuse_context(nb, chosen.start))
     return BatchContext([_one(q) for q in chapter]) if isinstance(chapter, (list, tuple)) else _one(chapter)
 
 # %% #24a103e7
@@ -791,6 +817,7 @@ def _scan_surface_ast(tree: ast.Module, rel: str, cid: str, lines: list[str], ro
                 m = fn.attr if isinstance(fn, ast.Attribute) and fn.attr in _ROUTE_METHODS else ("route" if isinstance(fn, ast.Name) and fn.id == "rt" else "")
                 if not m: continue
                 arg0 = dec.args[0] if isinstance(dec, ast.Call) and dec.args else None
+                if m == "patch" and not (isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and arg0.value.startswith("/")): continue
                 rp = arg0.value if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) else f"/{node.name}"
                 lh = lnhash(node.lineno, lines[node.lineno - 1]) if 1 <= node.lineno <= len(lines) else str(node.lineno)
                 routes.append(f"{m.upper()} {rp} -> {node.name} ({rel}#{cid}:{lh})" if cid else f"{m.upper()} {rp} -> {node.name} ({rel}:{lh})")

@@ -43,7 +43,7 @@ assert project_map.notebooks and arch.counts["library"] and report.ok
 Markdown(arch._repr_markdown_())
 ```
 
-**Architecture** `nbskill` — 10 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 441 symbols, 1569 edges
+**Architecture** `nbskill` — 10 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 450 symbols, 1633 edges
 
 | Module | Layer | In | Out | Title |
 |--- |--- |--- |--- |--- |
@@ -52,9 +52,9 @@ Markdown(arch._repr_markdown_())
 | `ship/01_state.ipynb` | L1 | 6 | 1 | State and diffs |
 | `ship/04_review.ipynb` | L4 | 4 | 5 | Structural and style review |
 | `ship/03_context.ipynb` | L3 | 3 | 3 | Context search |
+| `ship/04a_review_checks.ipynb` | L1 | 2 | 1 | Extended review checks |
 | `ship/04_execution.ipynb` | L5 | 2 | 5 | Executing notebooks |
 | `ship/02a_graph_core.ipynb` | L1 | 1 | 1 | Graph model and builder |
-| `ship/04a_review_checks.ipynb` | L1 | 1 | 1 | Extended review checks |
 
 ```mermaid
 flowchart LR
@@ -99,6 +99,7 @@ flowchart LR
     n_ship_06_tidy_ipynb --> n_ship_02_graph_ipynb
     n_ship_06_tidy_ipynb --> n_ship_04_review_ipynb
     n_ship_06_tidy_ipynb --> n_ship_01_state_ipynb
+    n_ship_06_tidy_ipynb --> n_ship_04a_review_checks_ipynb
     n_ship_index_ipynb --> n_nbskill_skill_py
     n_nbskill_skill_py --> n_ship_03_context_ipynb
     n_nbskill_skill_py --> n_ship_00_core_ipynb

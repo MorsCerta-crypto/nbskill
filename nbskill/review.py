@@ -22,7 +22,7 @@ from .core import (_md_table, _parse_ast, cell_defs, cell_directives, cell_expor
     package_name, parse_cell_ast, project_root, read_nb_cached, rel_path, track_usage, tst_flags_for)
 from .graph import ProjectGraph, _qual_mod, _resolve_import_mod, nb_graph
 from ._review_checks import (api_diff_problems, duplicate_helper_problems, output_hygiene_problems,
-    resolve_star_exports, stale_ignore_problems, stale_narrative_skip_problems, undeclared_dep_problems)
+    readability_problems, resolve_star_exports, stale_ignore_problems, stale_narrative_skip_problems, undeclared_dep_problems)
 from .state import cell_dependencies
 
 # %% #6904c6a0
@@ -724,6 +724,7 @@ def review_nb(
         diags.extend(output_hygiene_problems(nb, rel, ch_map, _diag))
         diags.extend(_state_problems(nb, rel, ch_map, known_exports=known_exports, tst_flags=proj_flags))
         diags.extend(_narrative_problems(nb, rel, ch_map))
+        if since: diags.extend(readability_problems(nb, rel, ch_map, _diag))
         if include_style:
             sty, raw_chk = _run_chkstyle(nb_path, nb, rel, ch_map, id_to_idx)
             diags.extend(sty)

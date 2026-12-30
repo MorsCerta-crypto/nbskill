@@ -686,3 +686,63 @@ def test_phase3_star_import_deps_hygiene_stale_dup_and_api_diff(tmp_path, monkey
     assert se_lines == [3]
     assert not any("opt_dep" in d.message for d in rep.diagnostics if d.code == "undeclared-dependency")
 
+
+def test_phase4_reuse_header_readability_py_to_nb_and_coaching(tmp_path):
+    import subprocess
+    for d in ("ship", "pkg", "tests"): (tmp_path / d).mkdir()
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+    nb0 = tmp_path / "ship/00_core.ipynb"
+    write_nb(new_nb([
+        mk_cell("#| default_exp core"), mk_cell("# Core", "markdown"), mk_cell("> Core.", "markdown"),
+        mk_cell("#| export\nimport json\nfrom unittest import mock"),
+        mk_cell("## Helpers", "markdown"), mk_cell("Base helper.", "markdown"),
+        mk_cell("#| export\ndef norm(s): return s.strip()\n@mock.patch('pkg.x')\ndef patched_call(): return 1"),
+        mk_cell("sample_fix = norm(' hi ')\ndef make_sample(): return sample_fix"),
+        mk_cell("## Consumer", "markdown"), mk_cell("Uses `norm`.", "markdown"),
+        mk_cell("#| export\ndef use_norm(s):\n    'Clean s.'\n    return norm(s)"),
+    ]), nb0)
+
+    # 1. chapter_context reuse header + mock.patch not misclassified as HTTP route
+    ch = nbs.chapter_context(nb0, "Consumer")
+    assert "json" in ch.available_imports and "norm" in ch.prior_helpers
+    assert {"sample_fix", "make_sample"} <= set(ch.test_fixtures)
+    hdr_lines = [l for l in str(ch).split("---", 1)[0].splitlines() if l.strip()]
+    assert len(hdr_lines) < 20 and "## Available in notebook" in str(ch)
+    assert not any("patched_call" in r for r in nbs.nb_surface(tmp_path).routes)
+
+    # 2. Diff-scoped readability checks active only with `since=`
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "t@e.st"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_path, check=True)
+    nbs.edit_nb(nb0, [dict(op="insert_cell", after=read_nb(nb0).cells[-1].id, source=(
+        "#| export\ndef bad_fn(a, b, c, d, e, f, g):\n    if a:\n        for x in b:\n            if x:\n                with c: return x"))])
+    codes_all = {d.code for d in nbs.review_nb(nb0, include_style=False, include_arch=False).diagnostics}
+    codes_diff = {d.code for d in nbs.review_nb(nb0, include_style=False, include_arch=False, since="HEAD").diagnostics}
+    assert not ({"deep-nesting", "too-many-params", "missing-doc"} & codes_all)
+    assert {"deep-nesting", "too-many-params", "missing-doc"} <= codes_diff
+
+    # 3. py_to_nb: honest TODO prose, call-graph chapter grouping, and tests/ seed hints
+    (tmp_path / "pkg/parse.py").write_text(
+        'def parse_cell(s): return s.strip()\n\ndef parse_row(line):\n    return [parse_cell(c) for c in line.split(",")]\n\ndef other(): return 1\n')
+    (tmp_path / "tests/test_parse.py").write_text("from pkg.parse import parse_row\ndef test_row(): assert parse_row('a, b') == ['a', 'b']\n")
+    conv = nbs.py_to_nb(tmp_path / "pkg/parse.py")
+    conv_nb = read_nb(conv.path)
+    md_txts = [c.source for c in conv_nb.cells if c.cell_type == "markdown"]
+    assert not any("implementation." in t for t in md_txts) and any("TODO:" in t for t in md_txts)
+    assert conv.chapters == ["parse_row", "other"]
+    assert any("tests/test_parse.py::test_row" in t for t in md_txts)
+
+    # 4. narrative_plan structural coaching: @patch candidate + split suggestion
+    big_nb = tmp_path / "ship/01_big.ipynb"
+    big_cells = [mk_cell("#| default_exp big"), mk_cell("# Big", "markdown"), mk_cell("> Big.", "markdown"),
+        mk_cell("## Fat", "markdown"), mk_cell("Big class.", "markdown"),
+        mk_cell("#| export\nclass Fat:\n" + "\n".join(f"    def m{i}(self): return {i}" for i in range(6)))]
+    for i in range(9):
+        big_cells += [mk_cell(f"## Sec{i}", "markdown"), mk_cell("Desc.", "markdown"), mk_cell(f"#| export\ndef f{i}(): return {i}")]
+    write_nb(new_nb(big_cells), big_nb)
+    plan = nbs.narrative_plan(big_nb)
+    assert any("Fat" in q.detail for q in plan.patch_candidates) and plan.split_suggestions
+
+

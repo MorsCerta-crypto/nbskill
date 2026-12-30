@@ -4,14 +4,15 @@
 
 # %% auto #0
 __all__ = ['resolve_star_exports', 'undeclared_dep_problems', 'output_hygiene_problems', 'stale_ignore_problems',
-           'stale_narrative_skip_problems', 'duplicate_helper_problems', 'api_diff_problems']
+           'stale_narrative_skip_problems', 'duplicate_helper_problems', 'api_diff_problems', 'readability_problems']
 
 # %% #549ddb67
 import ast, copy, hashlib, importlib, importlib.metadata, io, re, sys, tokenize, tomllib
 from collections import defaultdict
 from pathlib import Path
 
-from .core import cell_imports, cell_source, chapter_index_map, is_exported, package_name, parse_cell_ast, read_nb_cached
+from .core import (_decorator_names, cell_imports, cell_source, chapter_index_map, is_exported,
+    package_name, parse_cell_ast, read_nb_cached)
 
 # %% #f3db670a
 _STAR_EXPORT_CACHE = {}
@@ -215,3 +216,56 @@ def api_diff_problems(root: Path, base: str, diag_cls) -> list:
     return [diag_cls("api-breaking-change", "architecture", "error", ch.location,
         f"{ch.kind}: {ch.object_path} — {ch.explanation}", lineno=ch.lineno, lnhash=ch.lnhash, source="codeskill",
         hint=f"Keep compatibility with `{base}` or document the breaking change") for ch in rep.changes]
+
+# %% #bc18dc59
+_NEST_NODES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.Match)
+
+def _max_nesting(stmts, depth: int = 0) -> int:
+    best = depth
+    for s in stmts:
+        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)): continue
+        if isinstance(s, ast.If):
+            best = max(best, depth + 1, _max_nesting(s.body, depth + 1))
+            el = s.orelse
+            if len(el) == 1 and isinstance(el[0], ast.If): best = max(best, _max_nesting(el, depth))
+            elif el: best = max(best, _max_nesting(el, depth + 1))
+        elif isinstance(s, _NEST_NODES):
+            groups = [g for f in ("body", "orelse", "finalbody") if isinstance(g := getattr(s, f, None), list)]
+            groups += [h.body for h in (getattr(s, "handlers", ()) or getattr(s, "cases", ()))]
+            for grp in groups: best = max(best, depth + 1, _max_nesting(grp, depth + 1))
+    return best
+
+# %% #66420913
+def _has_doc_or_docment(node, lines: list[str]) -> bool:
+    end = max(node.lineno, (node.body[0].lineno if node.body else node.lineno) - 1)
+    return bool(ast.get_docstring(node)) or any("#" in ln for ln in lines[node.lineno - 1:end])
+
+def _fn_readability(fn, cell, rel: str, ch: str, diag_fn, is_method: bool = False) -> list:
+    out, decs = [], set(_decorator_names(fn))
+    if (nest := _max_nesting(fn.body)) >= 4:
+        out.append(diag_fn("deep-nesting", "narrative", rel, f"`{fn.name}` has nesting depth {nest} (>=4)",
+            cell=cell, chapter=ch, lineno=fn.lineno, hint="Flatten branches with early returns or extract a helper"))
+    args = list(fn.args.posonlyargs) + list(fn.args.args) + list(fn.args.kwonlyargs)
+    if (is_method or "patch" in decs) and args and args[0].arg in ("self", "cls"): args = args[1:]
+    if fn.name != "__init__" and "delegates" not in decs and len(args) > 6:
+        out.append(diag_fn("too-many-params", "narrative", rel, f"`{fn.name}` takes {len(args)} parameters (>6)",
+            cell=cell, chapter=ch, lineno=fn.lineno, hint="Group related parameters into a dataclass or use `@delegates`"))
+    return out
+
+# %% #5ffa0016
+def readability_problems(nb, rel: str, ch_map: dict, diag_fn) -> list:
+    "Flag deep nesting (>=4), oversized parameter lists (>6), and missing docs on exported defs (for `since=` reviews)."
+    problems = []
+    for idx, cell in enumerate(nb.cells):
+        if cell.get("cell_type") != "code" or not is_exported(cell) or (tree := parse_cell_ast(cell)[0]) is None: continue
+        ch, lines = ch_map.get(idx, ""), cell_source(cell).splitlines()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)): problems.extend(_fn_readability(node, cell, rel, ch, diag_fn))
+            elif isinstance(node, ast.ClassDef):
+                for sub in node.body:
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)): problems.extend(_fn_readability(sub, cell, rel, ch, diag_fn, True))
+            else: continue
+            if not node.name.startswith("_") and not _has_doc_or_docment(node, lines):
+                problems.append(diag_fn("missing-doc", "narrative", rel, f"Public `{node.name}` has no docstring or parameter docments",
+                    cell=cell, chapter=ch, lineno=node.lineno, hint="Add a concise one-line docstring or trailing `#` parameter docments"))
+    return problems

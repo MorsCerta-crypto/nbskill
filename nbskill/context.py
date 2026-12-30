@@ -4,19 +4,21 @@
 
 # %% auto #0
 __all__ = ['search_nb', 'CellSemantics', 'cell_semantics', 'ChapterSummary', 'NotebookSummary', 'ProjectMap', 'nb_map',
-           'CellView', 'ChapterContext', 'chapter_context', 'CallerRef', 'SymbolContext', 'symbol_context', 'SearchHit',
-           'SearchHits']
+           'CellView', 'ChapterContext', 'BatchContext', 'chapter_context', 'CallerRef', 'SymbolContext',
+           'symbol_context', 'SearchHit', 'SearchHits', 'OutlineItem', 'NotebookOutline', 'nb_outline', 'SurfaceReport',
+           'nb_surface']
 
 # %% #b3acdda3
-import ast, difflib, re
+import ast, difflib, re, tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastcore.nbio import read_nb
 from fastcore.tools import lnhash
 
-from .core import (_has_assertion, _md_table, cell_defs, cell_directives, cell_source, chapters, directive_enabled,
-    exported_py_path, heading_info, is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, source_hash, strip_directives, track_usage)
+from .core import (_decorator_names, _has_assertion, _md_table, _parse_ast, cell_defs, cell_directives, cell_export_kind, cell_imports,
+    cell_source, chapters, directive_enabled, exported_py_path, handwritten_py_paths, heading_info, is_exported, is_hidden,
+    nb_title_subtitle, notebook_cache, notebook_paths, parse_cell_ast, project_root, read_nb_cached, rel_path,
+    source_hash, source_lnhash, strip_directives, track_usage)
 from .graph import nb_graph
 from .state import cell_dependencies, notebook_state
 
@@ -145,7 +147,7 @@ def _notebook_class_index(nb, known):
 @track_usage
 def cell_semantics(path) -> list[CellSemantics]:
     "Derive overlapping roles and local relationships from a notebook path or loaded notebook."
-    nb = read_nb(path) if isinstance(path, (str, Path)) else path
+    nb = read_nb_cached(path) if isinstance(path, (str, Path)) else path
     rows = [CellSemantics(str(c.get("id", f"cell-{i}")), defines=_semantic_definitions(c)) for i, c in enumerate(nb.cells)]
     known = {name for row in rows for name in row.defines}
     classes, factories, unique_methods = _notebook_class_index(nb, known)
@@ -219,43 +221,30 @@ class ProjectMap:
         return _md_table(["Notebook", "Title", "Chapters", "Symbols", "Hidden", "Export"], rows)
 
 # %% #743d064a
-def _title_and_subtitle(nb) -> tuple[str, str]:
-    title, sub = "", ""
-    for c in nb.cells[:6]:
-        if c.get("cell_type") != "markdown": continue
-        for line in cell_source(c).splitlines():
-            s = line.strip()
-            if not title and s.startswith("# "): title = s[2:].strip()
-            elif not sub and s.startswith(">"): sub = s[1:].strip()
-    return title or "(untitled)", sub
-
-def _rel_label(p: Path, root: Path) -> str:
-    try: return p.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError: return str(p)
-
 @track_usage
 def nb_map(
     path: str | Path = ".",  # Project root, notebooks directory, or single notebook
     *,
     brief: bool = False,  # Render one summary line per notebook instead of every chapter
+    include_private: bool = False,  # Include `_`-prefixed exported definitions in chapter symbol lists
 ) -> ProjectMap:
     "Map notebooks, H2 chapters, exported symbols, and hidden-cell ratios under `path`."
     p = Path(path).expanduser()
     root = project_root(p)
     entries = []
     for nb_path in notebook_paths(p):
-        nb = read_nb(nb_path)
-        title, sub = _title_and_subtitle(nb)
+        nb = read_nb_cached(nb_path)
+        title, sub = nb_title_subtitle(nb)
         code_cells = [c for c in nb.cells if c.get("cell_type") == "code"]
         hidden = sum(is_hidden(c) for c in code_cells)
         exp_py = exported_py_path(nb_path, nb)
-        exp_label = _rel_label(exp_py, root) if exp_py else None
-        chaps = [ChapterSummary(ch.title, ch.start, ch.end, ch.defs) for ch in chapters(nb) if ch.title != "Notebook head" or ch.defs]
+        exp_label = rel_path(exp_py, root) if exp_py else None
+        chaps = [ChapterSummary(ch.title, ch.start, ch.end, ch.defs) for ch in chapters(nb, include_private=include_private) if ch.title != "Notebook head" or ch.defs]
         semantics = cell_semantics(nb)
         for ch in chaps:
             ch.roles = {role: sum(role in s.roles for s in semantics[ch.start:ch.end])
                 for role in sorted({role for s in semantics[ch.start:ch.end] for role in s.roles})}
-        entries.append(NotebookSummary(_rel_label(nb_path, root), title, sub, exp_label, len(nb.cells), len(code_cells), hidden, chaps))
+        entries.append(NotebookSummary(rel_path(nb_path, root), title, sub, exp_label, len(nb.cells), len(code_cells), hidden, chaps))
     return ProjectMap(str(p), entries, brief=brief)
 
 # %% #cfc65e54
@@ -285,9 +274,16 @@ class ChapterContext:
     path: str
     title: str
     cells: list[CellView]
+    available_imports: list[str] = field(default_factory=list)
+    prior_helpers: list[str] = field(default_factory=list)
+    test_fixtures: list[str] = field(default_factory=list)
 
     def __str__(self) -> str:
         out = [f"# {self.path} :: {self.title}"]
+        if self.available_imports or self.prior_helpers or self.test_fixtures:
+            out.append("\n## Available in notebook (before this chapter)")
+            for lbl, items in (("imports", self.available_imports), ("helpers", self.prior_helpers), ("fixtures", self.test_fixtures)):
+                if items: out.append(f"- {lbl}: {', '.join(items[:20])}" + (f" (+{len(items) - 20})" if len(items) > 20 else ""))
         for c in self.cells:
             tags = [f"#| {k}" if v == "true" else f"#| {k}: {v}" for k, v in c.directives.items()]
             meta = f" [{' '.join(tags)}]" if tags else ""
@@ -303,7 +299,36 @@ class ChapterContext:
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
-# %% #d11c4920
+@dataclass
+class BatchContext:
+    "Collection of chapter or symbol contexts returned for a sequence of queries."
+    items: list
+
+    def __len__(self) -> int: return len(self.items)
+    def __iter__(self): return iter(self.items)
+    def __getitem__(self, i): return self.items[i]
+    def __str__(self) -> str: return "\n\n".join(str(x) for x in self.items)
+    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+
+# %% #87f9c43c
+def _prior_reuse_context(nb, before_idx: int) -> tuple:
+    imps, helpers, fixtures = [], [], []
+    for cell in nb.cells[:before_idx]:
+        if cell.get("cell_type") != "code": continue
+        for imp in cell_imports(cell):
+            if (lbl := f"{imp.module}.*" if imp.is_star else (imp.alias or imp.name or imp.module)) not in imps: imps.append(lbl)
+        exp = is_exported(cell)
+        for d in cell_defs(cell):
+            dst = helpers if exp else fixtures
+            if (qn := f"{d.receiver}.{d.name}" if d.receiver else d.name) not in dst: dst.append(qn)
+        if not exp and (tree := parse_cell_ast(cell)[0]) is not None:
+            for stmt in tree.body:
+                if isinstance(stmt, ast.Assign):
+                    for tgt in stmt.targets:
+                        if isinstance(tgt, ast.Name) and len(tgt.id) > 1 and not tgt.id.startswith("_") and tgt.id not in fixtures: fixtures.append(tgt.id)
+    return imps, helpers, fixtures
+
+# %% #f6fce397
 def _output_preview(cell, max_chars: int = 240) -> str:
     parts = []
     for o in cell.get("outputs") or []:
@@ -324,26 +349,26 @@ def _cell_view(cell, idx: int, state_map: dict, include_outputs: bool, sem=None)
     return CellView(cid, idx, cell.get("cell_type", "code"), cell_directives(cell), src, source_hash(src), st, out,
         sem.roles if sem else [], sem)
 
+# %% #d11c4920
 @track_usage
 def chapter_context(
     path: str | Path,  # Notebook path
-    chapter: str,  # Exact or case-insensitive substring match for an H2 chapter title
+    chapter: str | list | tuple,  # H2 chapter query or sequence of chapter queries
     *,
     include_outputs: bool = True,  # Include truncated saved outputs
-) -> ChapterContext:
-    "Return one H2 chapter in reading order with cell IDs, hashes, and freshness."
+) -> ChapterContext | BatchContext:
+    "Return one or more H2 chapters in reading order with cell IDs, hashes, and freshness."
     p = Path(path).expanduser()
-    nb = read_nb(p)
-    chaps = chapters(nb)
-    needle = chapter.strip().lower()
-    matched = [ch for ch in chaps if ch.title.lower() == needle] or [ch for ch in chaps if needle in ch.title.lower()]
-    if not matched:
-        avail = ", ".join(ch.title for ch in chaps)
-        raise ValueError(f"Chapter {chapter!r} not found in {p.name}. Available: {avail}")
-    chosen = matched[0]
-    st_map, semantic_rows = notebook_state(p).by_id(), cell_semantics(nb)
-    views = [_cell_view(c, chosen.start + i, st_map, include_outputs, semantic_rows[chosen.start + i]) for i, c in enumerate(chosen.cells)]
-    return ChapterContext(str(p), chosen.title, views)
+    nb = read_nb_cached(p)
+    chaps, st_map, semantic_rows = chapters(nb), notebook_state(p).by_id(), cell_semantics(nb)
+    def _one(q: str) -> ChapterContext:
+        needle = q.strip().lower()
+        matched = [ch for ch in chaps if ch.title.lower() == needle] or [ch for ch in chaps if needle in ch.title.lower()]
+        if not matched: raise ValueError(f"Chapter {q!r} not found in {p.name}. Available: {', '.join(ch.title for ch in chaps)}")
+        chosen = matched[0]
+        views = [_cell_view(c, chosen.start + i, st_map, include_outputs, semantic_rows[chosen.start + i]) for i, c in enumerate(chosen.cells)]
+        return ChapterContext(str(p), chosen.title, views, *_prior_reuse_context(nb, chosen.start))
+    return BatchContext([_one(q) for q in chapter]) if isinstance(chapter, (list, tuple)) else _one(chapter)
 
 # %% #24a103e7
 @dataclass  # chkstyle: ignore - Keep the context record fields and display together before the integration lesson.
@@ -375,6 +400,7 @@ class SymbolContext:
     other_definitions: list[str] = field(default_factory=list)
     tests: list[CellView] = field(default_factory=list)
     methods: list[str] = field(default_factory=list)
+    workspace_dependents: list[str] = field(default_factory=list)
 
     @property
     def descriptions(self) -> list[CellView]: return self.explanations
@@ -407,6 +433,7 @@ def _fmt_symbol_context(ctx: SymbolContext) -> str:
     elif not pure_examples and ctx.distant_examples:
         lines.append("\n## Examples\nNone in this chapter (found elsewhere: " + ", ".join(f"{ch}#{cid}" for ch, cid in ctx.distant_examples) + ")")
     if ctx.callers: lines += ["\n## Static callers", *(_fmt_caller(r) for r in ctx.callers[:20])]
+    if ctx.workspace_dependents: lines += ["\n## Workspace dependents", *(f"- {w}" for w in ctx.workspace_dependents[:15])]
     return "\n".join(lines)
 
 SymbolContext.__str__ = _fmt_symbol_context
@@ -434,49 +461,61 @@ def _cell_mentions_symbol(cell, name: str) -> bool:
     if tree is None: return False
     return any((isinstance(n, ast.Name) and n.id == name) or (isinstance(n, ast.Attribute) and n.attr == name) for n in ast.walk(tree))
 
+# %% #45c0e191
+def _scope_paths(scope: str | Path | list | tuple) -> list[Path]:
+    return [Path(s).expanduser() for s in scope] if isinstance(scope, (list, tuple)) else [Path(scope).expanduser()]
+
+def _scope_notebooks(scope: str | Path | list | tuple) -> list[Path]:
+    seen, out = set(), []
+    for sp in _scope_paths(scope):
+        for np in notebook_paths(sp):
+            if (key := np.resolve()) not in seen:
+                seen.add(key)
+                out.append(np)
+    return out
+
 # %% #48f49458
 def _chapter_for_idx(chaps: list, idx: int):
     for ch in chaps:
         if ch.start <= idx < ch.end: return ch
     return chaps[0]
 
-def _find_callers(short_name: str, scope: Path, def_ids: set) -> list[CallerRef]:
-    root = project_root(scope)
+def _find_callers(short_name: str, scope: str | Path | list | tuple, def_ids: set) -> list[CallerRef]:
     refs = []
-    for nb_path in notebook_paths(scope):
-        nb = read_nb(nb_path)
-        chaps = chapters(nb)
-        rel = _rel_label(nb_path, root)
-        for idx, cell in enumerate(nb.cells):
-            cid = str(cell.get("id", f"cell-{idx}"))
-            if (str(nb_path.resolve()), cid) in def_ids: continue
-            ch_title = _chapter_for_idx(chaps, idx).title
-            for cname, lineno in _call_names_with_lines(cell):
-                if cname == short_name:
-                    lines = cell_source(cell).splitlines()
-                    lh = lnhash(lineno, lines[lineno - 1]) if 1 <= lineno <= len(lines) else ""
-                    refs.append(CallerRef(rel, ch_title, cid, lineno, "ambiguous", "notebook", lh))
+    for sp in _scope_paths(scope):
+        root = project_root(sp)
+        for nb_path in notebook_paths(sp):
+            nb, rel = read_nb_cached(nb_path), rel_path(nb_path, root)
+            chaps = chapters(nb)
+            for idx, cell in enumerate(nb.cells):
+                cid = str(cell.get("id", f"cell-{idx}"))
+                if (str(nb_path.resolve()), cid) in def_ids: continue
+                ch_title = _chapter_for_idx(chaps, idx).title
+                for cname, lineno in _call_names_with_lines(cell):
+                    if cname == short_name:
+                        lines = cell_source(cell).splitlines()
+                        lh = lnhash(lineno, lines[lineno - 1]) if 1 <= lineno <= len(lines) else ""
+                        refs.append(CallerRef(rel, ch_title, cid, lineno, "ambiguous", "notebook", lh))
     return refs
 
-def _graph_symbol_details(scope: Path, rel_nb: str, sym: str, short_name: str, def_cids: set[str]):
+def _graph_symbol_details(scope: str | Path | list | tuple, rel_nb: str, sym: str, short_name: str, def_cids: set[str]):
     g = nb_graph(scope)
-    matched = [s for s in g.symbols.values() if s.node_id == rel_nb and s.cell_id in def_cids and (s.name == short_name or s.qualname == sym)]
-    uids = {s.uid for s in matched}
-    callers, seen_callers = [], set()
+    matched = [s for s in g.symbols.values()
+        if (s.node_id == rel_nb or s.node_id.endswith("/" + rel_nb)) and s.cell_id in def_cids and (s.name == short_name or s.qualname == sym)]
+    uids, callers, seen_callers = {s.uid for s in matched}, [], set()
     for e in g.edges:
         if e.dst not in uids or e.kind not in ("calls", "tests"): continue
-        if e.path == rel_nb and e.cell_id in def_cids: continue
-        key = (e.path, e.cell_id, e.lineno)
-        if key in seen_callers: continue
+        if (e.path == rel_nb or e.path.endswith("/" + rel_nb)) and e.cell_id in def_cids: continue
+        if (key := (e.path, e.cell_id, e.lineno)) in seen_callers: continue
         seen_callers.add(key)
-        role = g.modules[e.path].role if e.path in g.modules else "notebook"
-        callers.append(CallerRef(e.path, e.chapter, e.cell_id, e.lineno, e.confidence, role))
+        mod = g.modules.get(e.path)
+        lh = source_lnhash(mod.abs_path, e.lineno, e.cell_id) if mod and e.lineno else ""
+        callers.append(CallerRef(e.path, e.chapter, e.cell_id, e.lineno, e.confidence, mod.role if mod else "notebook", lh))
     callers.sort(key=lambda r: (r.confidence == "ambiguous", r.role == "test", r.path, r.lineno))
     callees = sorted({f"{g.symbols[e.dst].qualname} ({g.symbols[e.dst].node_id})"
         for e in g.edges if e.src in uids and e.kind == "calls" and e.confidence != "ambiguous" and e.dst in g.symbols})
-    patches = []
-    if any(s.kind == "class" for s in matched):
-        patches = [f"{p.qualname} @ {p.node_id}#{p.cell_id} ({p.chapter})" for p in g.patches_for(short_name)]
+    patches = ([f"{p.qualname} @ {p.node_id}#{p.cell_id} ({p.chapter})" for p in g.patches_for(short_name)]
+        if any(s.kind == "class" for s in matched) else [])
     rels = []
     for e in g.edges:
         if e.src in uids and e.kind in ("inherits", "delegates", "patches") and e.dst in g.symbols:
@@ -486,17 +525,17 @@ def _graph_symbol_details(scope: Path, rel_nb: str, sym: str, short_name: str, d
     return callers, callees, patches, sorted(set(rels))
 
 # %% #0e91b410
-def _resolve_nb_target(nb_part: str, scope_path: Path) -> Path:
+def _resolve_nb_target(nb_part: str, scope: str | Path | list | tuple) -> Path:
     cand = Path(nb_part).expanduser()
-    if cand.exists() or not scope_path.exists(): return cand
-    for p in notebook_paths(scope_path):
+    if cand.exists(): return cand
+    for p in _scope_notebooks(scope):
         if p.name == nb_part or p.stem == nb_part or p.as_posix().endswith("/" + nb_part): return p
     return cand
 
-def _collect_symbol_hits(search_path: Path, sym: str):
+def _collect_symbol_hits(search_scope: str | Path | list | tuple, sym: str):
     all_names, hits = set(), []
-    for nb_path in notebook_paths(search_path):
-        nb = read_nb(nb_path)
+    for nb_path in _scope_notebooks(search_scope):
+        nb = read_nb_cached(nb_path)
         for idx, cell in enumerate(nb.cells):
             for d in cell_defs(cell):
                 all_names.update((f"{d.receiver}.{d.name}" if d.receiver else d.name, d.name))
@@ -505,6 +544,17 @@ def _collect_symbol_hits(search_path: Path, sym: str):
                 all_names.add(qn)
                 if qn == sym: hits.append((nb_path, nb, idx, cell))
     return all_names, hits
+
+def _workspace_symbol_dependents(sym: str, root: Path) -> list[str]:
+    ws = next((p for p in (root, *root.parents) if (p / "catalog.yaml").is_file()), None)
+    if ws is None: return []
+    try:
+        from codeskill.workspace import workspace_impact
+        imp = workspace_impact(sym, ws_root=ws, precise=False)
+        ds = getattr(imp, "downstream", None) or {}
+        if ds: return [f"{r} ({len(h)} hits)" if isinstance(h, (list, tuple, set)) else str(r) for r, h in ds.items()]
+        return [str(r) for r in (getattr(imp, "downstream_repos", None) or ())]
+    except Exception: return []
 
 # %% #7ef67fe0
 def _symbol_local_cells(nb, chaps, chap, def_idxs, sym, short_name, semantics, st_map):
@@ -529,34 +579,40 @@ def _symbol_local_cells(nb, chaps, chap, def_idxs, sym, short_name, semantics, s
     return intro, expl, ex_local, test_local, ex_dist
 
 # %% #028cd279
-@track_usage
+@track_usage  # chkstyle: ignore - Assemble the full symbol context in one entrypoint before the lesson.
+@notebook_cache()
 def symbol_context(
-    target: str,  # Symbol name (e.g. `diff_nb`, `Box.label`) or `notebook.ipynb#symbol`
-    scope: str | Path = ".",  # Directory or notebook to search
-) -> SymbolContext:
-    "Return explanation, definition, nearby examples, callers, and freshness for one symbol."
-    scope_path = Path(scope).expanduser()
-    nb_part, sym = target.rsplit("#", 1) if "#" in target else ("", target)
-    sym, search_path = sym.strip(), _resolve_nb_target(nb_part.strip(), scope_path) if nb_part else scope_path
-    short_name = sym.split(".", 1)[-1]
-    all_names, hits = _collect_symbol_hits(search_path, sym)
+    target: str | list | tuple,  # Symbol name (`diff_nb`, `Box.label`), `nb.ipynb#symbol`, or sequence of targets
+    scope: str | Path | list | tuple = ".",  # Directory, notebook, or sequence of roots to search
+    *,
+    workspace: bool = False,  # Include downstream cross-repo dependents via `codeskill.workspace_impact`
+) -> SymbolContext | BatchContext:
+    "Return explanation, definition, nearby examples, callers, and freshness for one or more symbols."
+    if isinstance(target, (list, tuple)): return BatchContext([symbol_context(t, scope, workspace=workspace) for t in target])
+    nb_part, raw_sym = target.rsplit("#", 1) if "#" in target else ("", target)
+    sym, short_name = raw_sym.strip(), raw_sym.strip().split(".", 1)[-1]
+    search_scope = _resolve_nb_target(nb_part.strip(), scope) if nb_part else scope
+    all_names, hits = _collect_symbol_hits(search_scope, sym)
     if not hits:
         close = difflib.get_close_matches(sym, sorted(all_names), n=5)
-        raise ValueError(f"Symbol {sym!r} not found under {search_path}." + (f" Closest: {', '.join(close)}" if close else ""))
+        raise ValueError(f"Symbol {sym!r} not found under {search_scope}." + (f" Closest: {', '.join(close)}" if close else ""))
     nb_path, nb, first_idx, _ = hits[0]
     chaps, st_map, semantics = chapters(nb), notebook_state(nb_path).by_id(), cell_semantics(nb)
     chap = _chapter_for_idx(chaps, first_idx)
     defs = [_cell_view(c, i, st_map, False, semantics[i]) for p, _, i, c in hits if p.resolve() == nb_path.resolve()]
     def_idxs, root = {d.cell_idx for d in defs}, project_root(nb_path)
     intro, expl, ex_local, test_local, ex_dist = _symbol_local_cells(nb, chaps, chap, def_idxs, sym, short_name, semantics, st_map)
-    eff_scope, rel_nb = (scope_path if scope_path.exists() else nb_path.parent), _rel_label(nb_path, root)
-    other_defs = sorted({f"{_rel_label(p, root)}#{c.get('id', i)}" for p, _, i, c in hits if p.resolve() != nb_path.resolve()})
+    eff_scope = scope if isinstance(scope, (list, tuple)) else (Path(scope).expanduser() if Path(scope).expanduser().exists() else nb_path.parent)
+    rel_nb = rel_path(nb_path, root)
+    other_defs = sorted({f"{rel_path(p, root)}#{c.get('id', i)}" for p, _, i, c in hits if p.resolve() != nb_path.resolve()})
     g_callers, callees, patches, rels = _graph_symbol_details(eff_scope, rel_nb, sym, short_name, {d.cell_id for d in defs})
     seen_c = {(r.path, r.cell_id, r.lineno) for r in g_callers}
     callers = g_callers + [r for r in _find_callers(short_name, eff_scope, {(str(nb_path.resolve()), d.cell_id) for d in defs})
         if (r.path, r.cell_id, r.lineno) not in seen_c]
     methods = sorted({m for i in def_idxs for m in _class_method_names(nb.cells[i]) if m.startswith(f"{sym}.")} | {p.split(" ", 1)[0] for p in patches})
-    return SymbolContext(sym, rel_nb, chap.title, intro, defs, expl, ex_local, ex_dist, callers, callees, patches, rels, other_defs, test_local, methods)
+    ws_deps = _workspace_symbol_dependents(sym, root) if workspace else []
+    return SymbolContext(sym, rel_nb, chap.title, intro, defs, expl, ex_local, ex_dist, callers, callees,
+        patches, rels, other_defs, test_local, methods, ws_deps)
 
 # %% #b4011bb4
 @dataclass
@@ -630,7 +686,7 @@ def search_nb(  # chkstyle: ignore - One bounded traversal implements the search
     need_sem = bool(role or class_name or symbol or relation)
     rel_fields = (relation,) if relation else ("defines", "describes", "demonstrates", "tests")
     for nb_path in _candidate_notebooks(p, rx_pat):
-        nb, rel = read_nb(nb_path), _rel_label(nb_path, root)
+        nb, rel = read_nb_cached(nb_path), rel_path(nb_path, root)
         sem_rows = cell_semantics(nb) if need_sem else None
         for ch in chapters(nb):
             if chapter and chapter.lower() not in ch.title.lower(): continue
@@ -646,3 +702,178 @@ def search_nb(  # chkstyle: ignore - One bounded traversal implements the search
     return SearchHits(pattern, hits)
 
 search_nb = track_usage(search_nb)
+
+# %% #3a51a47f
+@dataclass  # chkstyle: ignore - Keep outline record fields and formatting together before the outline lesson.
+class OutlineItem:
+    "One definition entry in a notebook outline."
+    chapter: str
+    cell_id: str
+    lineno: int
+    lnhash: str
+    signature: str
+    export_kind: str = ""
+    decorators: tuple[str, ...] = ()
+    doc: str = ""
+
+@dataclass
+class NotebookOutline:
+    "Compact chapter-grouped symbol outline of one notebook."
+    path: str
+    title: str
+    items: list[OutlineItem] = field(default_factory=list)
+
+    def __str__(self) -> str:
+        lines, cur = [f"# Outline {self.path} — {self.title} ({len(self.items)} defs)"], None
+        for it in self.items:
+            if it.chapter != cur:
+                cur = it.chapter
+                lines.append(f"\n## {cur}")
+            tag = f"[{it.export_kind}] " if it.export_kind else ""
+            decs = "".join(f"@{d} " for d in it.decorators)
+            doc = f" — {it.doc}" if it.doc else ""
+            lines.append(f"- {tag}#{it.cell_id}:{it.lnhash or it.lineno} {decs}{it.signature}{doc}")
+        return "\n".join(lines)
+
+    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+
+# %% #9751933f
+def _def_signature(node) -> str:
+    if isinstance(node, ast.ClassDef):
+        bases = f"({', '.join(ast.unparse(b) for b in node.bases)})" if node.bases else ""
+        sig = f"class {node.name}{bases}"
+    else:
+        kw = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+        ret = f" -> {ast.unparse(node.returns)}" if node.returns else ""
+        sig = f"{kw} {node.name}({ast.unparse(node.args)}){ret}"
+    sig = " ".join(sig.split())
+    return sig if len(sig) <= 120 else sig[:117] + "..."
+
+@track_usage
+def nb_outline(
+    path: str | Path,  # Notebook path
+    *,
+    include_private: bool = True,  # Include `_`-prefixed definitions
+) -> NotebookOutline:
+    "List every definition in `path` grouped by H2 chapter with signatures, decorators, and `lnhash` addresses."
+    p = Path(path).expanduser()
+    nb, root = read_nb_cached(p), project_root(p)
+    title, _ = nb_title_subtitle(nb)
+    items = []
+    for ch in chapters(nb, include_private=include_private):
+        for cell in ch.cells:
+            tree, _ = parse_cell_ast(cell)
+            if tree is None: continue
+            cid, exp, lines = str(cell.get("id", "")), cell_export_kind(cell), cell_source(cell).splitlines()
+            for node in tree.body:
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)): continue
+                if not include_private and node.name.startswith("_"): continue
+                doc = ((ast.get_docstring(node) or "").splitlines() or [""])[0].strip()[:100]
+                lh = lnhash(node.lineno, lines[node.lineno - 1]) if 1 <= node.lineno <= len(lines) else ""
+                items.append(OutlineItem(ch.title, cid, node.lineno, lh, _def_signature(node), exp, _decorator_names(node), doc))
+    return NotebookOutline(rel_path(p, root), title, items)
+
+# %% #c840c04b
+_ROUTE_METHODS = frozenset({"get", "post", "put", "delete", "patch", "route"})
+_CREATE_TABLE_RE = re.compile(r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"]?([A-Za-z_][A-Za-z0-9_.]*)[`"]?', re.IGNORECASE)
+
+@dataclass
+class SurfaceReport:
+    "Static runtime surface of a Fastship/Python repository."
+    root: str
+    routes: list[str] = field(default_factory=list)
+    scripts: dict[str, str] = field(default_factory=dict)
+    pyskills: dict[str, str] = field(default_factory=dict)
+    config: dict[str, str] = field(default_factory=dict)
+    env_vars: list[str] = field(default_factory=list)
+    sql_tables: list[str] = field(default_factory=list)
+    workspace_deps: list[str] = field(default_factory=list)
+    workspace_dependents: list[str] = field(default_factory=list)
+
+    @property
+    def non_empty(self) -> bool:
+        return any((self.routes, self.scripts, self.pyskills, self.config, self.env_vars, self.sql_tables, self.workspace_deps, self.workspace_dependents))
+
+    def __str__(self) -> str:
+        lines = []
+        if self.routes: lines += [f"Routes ({len(self.routes)}):", *(f"  - {r}" for r in self.routes[:20])] + ([f"  ... (+{len(self.routes)-20} more)"] if len(self.routes) > 20 else [])
+        if self.scripts: lines.append("CLI scripts: " + ", ".join(f"{k}={v}" for k, v in sorted(self.scripts.items())))
+        if self.pyskills: lines.append("Pyskills: " + ", ".join(sorted(self.pyskills)))
+        if self.config: lines.append("Config: " + ", ".join(f"{k}={v}" for k, v in sorted(self.config.items())))
+        if self.env_vars: lines.append(f"Env vars ({len(self.env_vars)}): " + ", ".join(self.env_vars[:20]) + (f" (+{len(self.env_vars)-20})" if len(self.env_vars) > 20 else ""))
+        if self.sql_tables: lines.append(f"SQL tables ({len(self.sql_tables)}): " + ", ".join(self.sql_tables[:20]) + (f" (+{len(self.sql_tables)-20})" if len(self.sql_tables) > 20 else ""))
+        if self.workspace_deps or self.workspace_dependents:
+            lines.append(f"Workspace: deps={', '.join(self.workspace_deps) or 'none'} | dependents={', '.join(self.workspace_dependents) or 'none'}")
+        return "\n".join(lines) or f"No runtime surface found under {self.root}"
+
+    def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
+
+# %% #1e50a25f
+def _scan_surface_ast(tree: ast.Module, rel: str, cid: str, lines: list[str], routes: list, envs: set, tables: set):
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                fn = dec.func if isinstance(dec, ast.Call) else dec
+                m = fn.attr if isinstance(fn, ast.Attribute) and fn.attr in _ROUTE_METHODS else ("route" if isinstance(fn, ast.Name) and fn.id == "rt" else "")
+                if not m: continue
+                arg0 = dec.args[0] if isinstance(dec, ast.Call) and dec.args else None
+                if m == "patch" and not (isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and arg0.value.startswith("/")): continue
+                rp = arg0.value if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) else f"/{node.name}"
+                lh = lnhash(node.lineno, lines[node.lineno - 1]) if 1 <= node.lineno <= len(lines) else str(node.lineno)
+                routes.append(f"{m.upper()} {rp} -> {node.name} ({rel}#{cid}:{lh})" if cid else f"{m.upper()} {rp} -> {node.name} ({rel}:{lh})")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
+            arg0 = node.args[0]
+            if not (isinstance(arg0, ast.Constant) and isinstance(arg0.value, str)): continue
+            is_env = node.func.attr == "getenv" or (node.func.attr == "get" and isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "environ")
+            if is_env: envs.add(arg0.value)
+        elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == "environ":
+            if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str): envs.add(node.slice.value)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and "create table" in node.value.lower():
+            tables.update(_CREATE_TABLE_RE.findall(node.value))
+
+def _workspace_neighbors(root: Path) -> tuple:
+    ws = next((p for p in (root.parent, *root.parent.parents) if (p / "catalog.yaml").is_file()), None)
+    if ws is None: return [], []
+    try:
+        from codeskill.workspace import workspace_graph
+        wg = workspace_graph(ws)
+        return sorted(wg.dependencies(root.name)), sorted(wg.dependents(root.name))
+    except Exception: return [], []
+
+# %% #f590d218
+@track_usage
+@notebook_cache()
+def nb_surface(
+    path: str | Path = ".",  # Project root, notebooks directory, or single notebook
+) -> SurfaceReport:
+    "Extract static runtime surface (routes, CLIs, pyskills, config, env vars, SQL tables, workspace links)."
+    p = Path(path).expanduser()
+    root = project_root(p)
+    routes, envs, tables, scripts, pyskills, cfg_out = [], set(), set(), {}, {}, {}
+    if (cfg_p := root / "pyproject.toml").is_file():
+        try:
+            data = tomllib.loads(cfg_p.read_text(encoding="utf-8"))
+            proj, tool = data.get("project", {}), data.get("tool", {})
+            scripts, pyskills = dict(proj.get("scripts") or {}), dict((proj.get("entry-points") or {}).get("pyskills") or {})
+            fs, pt = tool.get("fastship") or {}, (tool.get("pytest") or {}).get("ini_options") or {}
+            cfg_out.update({f"fastship.{k}": str(fs[k]) for k in ("tst_flags", "tst-flags", "lib_path", "lib-path", "ship_path", "ship-path") if k in fs})
+            cfg_out.update({f"pytest.{k}": str(pt[k]) for k in ("addopts", "testpaths") if k in pt})
+        except (OSError, tomllib.TOMLDecodeError): pass
+    for nb_p in notebook_paths(p):
+        nb, rel = read_nb_cached(nb_p), rel_path(nb_p, root)
+        for cell in nb.cells:
+            if cell.get("cell_type") == "code" and is_exported(cell) and (tree := parse_cell_ast(cell)[0]) is not None:
+                _scan_surface_ast(tree, rel, str(cell.get("id", "")), cell_source(cell).splitlines(), routes, envs, tables)
+    for py_p in handwritten_py_paths(root):
+        rel = rel_path(py_p, root)
+        if rel.startswith(("tests/", "test/")) or py_p.name.startswith("test_"): continue
+        try:
+            txt = py_p.read_text(encoding="utf-8", errors="replace")
+            _scan_surface_ast(_parse_ast(txt), rel, "", txt.splitlines(), routes, envs, tables)
+        except (OSError, SyntaxError): pass
+    for sql_p in root.rglob("*.sql"):
+        if not any(part in (".git", ".venv", ".worktrees", "node_modules") for part in sql_p.parts):
+            try: tables.update(_CREATE_TABLE_RE.findall(sql_p.read_text(encoding="utf-8", errors="replace")))
+            except OSError: pass
+    ws_deps, ws_rev = _workspace_neighbors(root)
+    return SurfaceReport(str(root), routes, scripts, pyskills, cfg_out, sorted(envs), sorted(tables), ws_deps, ws_rev)

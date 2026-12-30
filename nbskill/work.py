@@ -5,7 +5,7 @@
 # %% auto #0
 __all__ = ['SKILL_TARGETS', 'CreateResult', 'create_nb', 'py_to_cells', 'py_to_nb', 'py_dir_to_nbs', 'EditResult', 'edit_nb',
            'install_skill', 'install_skill_cli', 'BatchExecResult', 'CellOutput', 'ExecFailure', 'ExecResult',
-           'exec_nb', 'exec_nbs']
+           'OrientReport', 'VerifyResult', 'exec_nb', 'exec_nbs', 'nb_orient', 'verify_nb']
 
 # %% #0defe84e
 import argparse, ast, copy, difflib, re
@@ -17,10 +17,12 @@ from pathlib import Path
 from fastcore.nbio import mk_cell, new_nb, read_nb, validate_nb, write_nb
 
 from .core import (_parse_ast, cell_defs, cell_directives, cell_source, chapters, find_cell_idx, generated_owner,
-    is_exported, is_generated_py, notebook_default_exp, package_name, parse_cell_ast, parse_cells, project_root, source_hash, strip_directives, track_usage)
+    is_exported, is_generated_py, notebook_default_exp, package_name, parse_cell_ast, parse_cells, project_root,
+    source_hash, strip_directives, track_usage)
 from fastship.config import find_pkg_path, ship_src_dir
 
-from .graph import nb_graph
+from .execution import BatchExecResult, CellOutput, ExecFailure, ExecResult, OrientReport, VerifyResult, exec_nb, exec_nbs, nb_orient, verify_nb
+from .graph import attach_test_seeds, nb_graph
 from .state import nb_diff_lines
 
 # %% #bc075bc5
@@ -247,39 +249,45 @@ def _emit_section(node, sec, comments, raw, cells, setup, in_ch, export, explici
     return in_ch
 
 # %% #aea90c24
-def _emit_definition(node, comments, raw, cells, pending, in_ch, export, explicit_all, flush_setup, flush_helpers):
+_TODO_PROSE = "<!-- TODO: explain contract, tradeoffs, and edge cases -->"
+
+def _emit_definition(node, comments, raw, cells, pending, in_ch, export, explicit_all, flush_setup, flush_helpers, grp=None):
     flush_setup()
     if node.name.startswith("_"):
         pending.append((node, raw))
         return in_ch
     prose = _doc_summary(node, comments)
-    cells.extend([mk_cell(f"## {node.name}", "markdown"), mk_cell(prose or f"`{node.name}` implementation.", "markdown")])
+    calls = {n.func.id for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    if grp is not None and grp["names"] and (calls & grp["names"] or node.name in grp["calls"]):
+        if calls & grp["names"] and grp["hdr"] is not None: cells[grp["hdr"]] = mk_cell(f"## {node.name}", "markdown")
+        grp["names"].add(node.name)
+        grp["calls"].update(calls)
+        if prose: cells.append(mk_cell(prose, "markdown"))
+    else:
+        if grp is not None: grp.update(names={node.name}, calls=calls, hdr=len(cells))
+        cells.extend([mk_cell(f"## {node.name}", "markdown"), mk_cell(prose or _TODO_PROSE, "markdown")])
     flush_helpers()
     cells.append(_code_cell(raw, export_kind=_node_export_kind(node, export, explicit_all)))
-    in_ch = True
-    return in_ch
+    return True
 
 # %% #d760d91f
 def _emit_body_cells(rest: list, cells: list, *, export: bool, explicit_all: set[str] | None):
-    has_sections, pending, in_ch, setup = any(s for _, s, _, _ in rest), [], False, []
-    flush_setup = partial(_flush_setup, cells, setup, export)
-    flush_helpers = partial(_flush_helpers, cells, pending, export, explicit_all)
-    for node, sec, comments, raw in rest:  # chkstyle: ignore - One ordered pass shares pending helpers and chapter state.
+    has_sections, pending, in_ch, setup, grp = any(s for _, s, _, _ in rest), [], False, [], dict(names=set(), calls=set(), hdr=None)
+    flush_setup, flush_helpers = partial(_flush_setup, cells, setup, export), partial(_flush_helpers, cells, pending, export, explicit_all)
+    for node, sec, comments, raw in rest:
         if _is_main_guard(node):
             flush_setup()
-            flush_helpers('Helpers')
+            flush_helpers("Helpers")
+            grp.update(names=set(), calls=set(), hdr=None)
             cells.extend([mk_cell("## Entry point", "markdown"), mk_cell("Script entry point (skipped during automated notebook runs).", "markdown"), _code_cell(raw, eval_false=True)])
             in_ch = True
-            continue
-        if has_sections:
-            in_ch = _emit_section(node, sec, comments, raw, cells, setup, in_ch, export, explicit_all, flush_setup)
-            continue
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            in_ch = _emit_definition(node, comments, raw, cells, pending, in_ch, export, explicit_all, flush_setup, flush_helpers)
+        elif has_sections: in_ch = _emit_section(node, sec, comments, raw, cells, setup, in_ch, export, explicit_all, flush_setup)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            in_ch = _emit_definition(node, comments, raw, cells, pending, in_ch, export, explicit_all, flush_setup, flush_helpers, grp)
         elif not in_ch: setup.append(raw)
         else:
             flush_helpers()
-            cells.append(_code_cell(raw, export_kind='export' if export else ''))
+            cells.append(_code_cell(raw, export_kind="export" if export else ""))
     flush_setup()
     flush_helpers("Helpers")
 
@@ -346,7 +354,7 @@ def py_to_cells(
     return cells
 
 # %% #fd9200f0
-def _infer_py_context(py_path: Path) -> tuple[str, tuple, Path]:
+def _infer_py_context(py_path: Path) -> tuple:
     root = project_root(py_path)
     has_proj = (root / "pyproject.toml").is_file() or (root / "ship.toml").is_file() or (root / "ship").is_dir()
     nb_dir = ship_src_dir(root) if has_proj else py_path.parent
@@ -385,16 +393,15 @@ def py_to_nb(
     "Convert a Python `.py` file into a structured Fastship notebook ready for `edit_nb`, `exec_nb`, and `review_nb`."
     src_path = Path(py_path).expanduser().resolve()
     if not src_path.is_file(): raise FileNotFoundError(f"Python file not found: {src_path}")
-    if is_generated_py(src_path) and not allow_generated:
-        owner = generated_owner(src_path)
-        if owner is not None: raise ValueError(f"{src_path} is already generated from {owner}; edit {owner} instead or pass allow_generated=True")
+    if is_generated_py(src_path) and not allow_generated and (owner := generated_owner(src_path)) is not None:
+        raise ValueError(f"{src_path} is already generated from {owner}; edit {owner} instead or pass allow_generated=True")
     inferred_exp, mod_parts, default_nb = _infer_py_context(src_path)
     target = Path(nb_path).expanduser() if nb_path is not None else default_nb
     if target.exists() and not overwrite and not dry_run: raise FileExistsError(f"{target} already exists; pass overwrite=True to replace it")
-    source = src_path.read_text(encoding="utf-8")
     exp_name = default_exp if default_exp is not None else (inferred_exp if export else None)
-    cells = py_to_cells(source, default_exp=exp_name, title=title, subtitle=subtitle,
+    cells = py_to_cells(src_path.read_text(encoding="utf-8"), default_exp=exp_name, title=title, subtitle=subtitle,
         module_parts=mod_parts, export=export, test_imports=test_imports, export_footer=export_footer)
+    attach_test_seeds(cells, project_root(src_path))
     nb = new_nb(cells)
     validate_nb(nb)
     if not dry_run:
@@ -692,8 +699,5 @@ def install_skill_cli(argv: list[str] | None = None) -> int:
     print(f"{res['status']}: {res['path']}")
     return 0
 
-# %% #eaeb59d6
-from .execution import BatchExecResult, CellOutput, ExecFailure, ExecResult, exec_nb, exec_nbs
-
 # %% #bd0b5fe6
-_all_ = ["BatchExecResult", "CellOutput", "ExecFailure", "ExecResult", "exec_nb", "exec_nbs"]
+_all_ = ["BatchExecResult", "CellOutput", "ExecFailure", "ExecResult", "OrientReport", "VerifyResult", "exec_nb", "exec_nbs", "nb_orient", "verify_nb"]

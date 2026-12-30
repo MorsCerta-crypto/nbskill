@@ -10,9 +10,10 @@ import ast, builtins, difflib, json, subprocess, symtable, warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastcore.nbio import dict2nb, does_cell_eval, fm_default_eval, nb_frontmatter, read_nb
+from fastcore.nbio import dict2nb, fm_default_eval, nb_frontmatter
 
-from .core import _md_table, cell_source, chapters, clean_python_source, project_root, source_hash, track_usage
+from .core import (_md_table, cell_eval_eligible, cell_source, chapters, clean_python_source, notebook_paths,
+    project_root, read_nb_cached, rel_path, source_hash, track_usage, tst_flags_for)
 
 # %% #a768b5f5
 @dataclass
@@ -116,11 +117,11 @@ def _propagate_staleness(records):
 def notebook_state(path: str | Path) -> NotebookState:
     "Return execution freshness and likely downstream staleness for `path` without running code."
     p = Path(path).expanduser()
-    nb = read_nb(p)
-    default_eval = fm_default_eval(nb_frontmatter(nb))
+    nb = read_nb_cached(p)
+    default_eval, skip_flags = fm_default_eval(nb_frontmatter(nb)), tst_flags_for(p)
     records, providers = [], {}
     for idx, cell in enumerate(nb.cells):
-        if cell.get("cell_type") != "code" or not cell_source(cell).strip() or not does_cell_eval(cell, default_eval): continue
+        if cell.get("cell_type") != "code" or not cell_source(cell).strip() or not cell_eval_eligible(cell, default_eval, skip_flags): continue
         defines, reads, unc = cell_dependencies(cell)
         state, cur, exe = _direct_state(cell)
         deps = sorted({providers[name] for name in reads if name in providers})
@@ -163,20 +164,23 @@ def _git_nb(path: Path, ref: str):
     res = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{rel}"], capture_output=True, text=True)
     return dict2nb(json.loads(res.stdout)) if res.returncode == 0 else None
 
+def _diff_one_nb(p: Path, ref_a: str | None, ref_b: str | None, include_markdown: bool, label: str | None = None) -> str:
+    nb_a = _git_nb(p, ref_a) if ref_a else None
+    nb_b = _git_nb(p, ref_b) if ref_b else (read_nb_cached(p) if p.is_file() else None)
+    la, lb = (nb_diff_lines(nb, include_markdown=include_markdown) if nb else [] for nb in (nb_a, nb_b))
+    name = label or p.name
+    return "\n".join(difflib.unified_diff(la, lb, fromfile=f"{ref_a or 'empty'}:{name}", tofile=f"{ref_b or 'worktree'}:{name}", lineterm=""))
+
 @track_usage
 def diff_nb(
-    path: str | Path,  # Notebook to diff
+    path: str | Path | list | tuple,  # Notebook, directory, or sequence of notebook paths to diff
     ref_a: str | None = "HEAD",  # Base Git revision, or `None` for empty baseline
     ref_b: str | None = None,  # Target Git revision, or `None` for working tree
     *,
     include_markdown: bool = True,  # Include Markdown explanations alongside code cells
 ) -> str:
     "Return a cell-level unified diff with semantic metadata, without JSON or output noise."
-    p = Path(path).expanduser()
-    nb_a = _git_nb(p, ref_a) if ref_a else None
-    nb_b = _git_nb(p, ref_b) if ref_b else (read_nb(p) if p.is_file() else None)
-    lines_a = nb_diff_lines(nb_a, include_markdown=include_markdown) if nb_a else []
-    lines_b = nb_diff_lines(nb_b, include_markdown=include_markdown) if nb_b else []
-    label_a, label_b = f"{ref_a or 'empty'}:{p.name}", f"{ref_b or 'worktree'}:{p.name}"
-    diff = list(difflib.unified_diff(lines_a, lines_b, fromfile=label_a, tofile=label_b, lineterm=""))
-    return "\n".join(diff)
+    if not isinstance(path, (list, tuple)) and not (p := Path(path).expanduser()).is_dir(): return _diff_one_nb(p, ref_a, ref_b, include_markdown)
+    paths = [Path(x).expanduser() for x in path] if isinstance(path, (list, tuple)) else notebook_paths(Path(path).expanduser())
+    root = project_root(paths[0]) if paths else Path(".")
+    return "\n\n".join(d for nb_p in paths if (d := _diff_one_nb(nb_p, ref_a, ref_b, include_markdown, rel_path(nb_p, root))))

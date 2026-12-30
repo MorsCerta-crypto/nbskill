@@ -26,9 +26,10 @@ def test_py_to_nb_and_py_dir_to_nbs_use_ship_dir_and_layers(tmp_path):
 
 
 def test_public_pyskill_surface():
-    expected = {"create_nb", "py_to_nb", "py_dir_to_nbs", "edit_nb", "exec_nb", "exec_nbs", "nb_arch", "impact", "trace_path",
-        "nb_map", "generated_owner", "chapter_context", "symbol_context", "search_nb", "review_nb", "diff_nb",
-        "notebook_state", "cell_semantics", "tidy_nb", "tidy_nbs", "narrative_plan", "narrative_skip_list"}
+    expected = {"create_nb", "py_to_nb", "py_dir_to_nbs", "edit_nb", "exec_nb", "exec_nbs", "nb_orient", "verify_nb", "nb_arch",
+        "impact", "trace_path", "nb_map", "nb_outline", "nb_surface", "generated_owner", "chapter_context", "symbol_context",
+        "search_nb", "review_nb", "diff_nb", "notebook_state", "cell_semantics", "tidy_nb", "tidy_nbs", "narrative_plan",
+        "narrative_skip_list"}
     assert set(nbs.__all__) == expected
 
 
@@ -531,3 +532,217 @@ def test_usage_logging_suppression_and_subprocess_runner(tmp_path, monkeypatch):
     patch_fn = "import importlib.util\n_o = importlib.util.find_spec\nimportlib.util.find_spec = lambda n, *a, **k: (_ for _ in ()).throw(ModuleNotFoundError('nbskill')) if n == 'nbskill.execution' else _o(n, *a, **k)\n"
     proc = subprocess.run([sys.executable, "-c", patch_fn + _SUBPROC_RUNNER], input=payload, text=True, capture_output=True)
     assert proc.returncode == 0 and "__M__" in proc.stdout
+
+
+def test_phase1_worktree_tst_flags_batch_lnhash_and_combos(tmp_path, monkeypatch):
+    import sys
+    from nbskill.execution import _resolve_python
+    venv_py = tmp_path / ".venv/bin/python"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.symlink_to(sys.executable)
+    (tmp_path / "fastws.toml").write_text("")
+    repo = tmp_path / ".worktrees/demo-wt"
+    (repo / "ship").mkdir(parents=True)
+    (repo / "demo").mkdir(parents=True)
+    (repo / "pyproject.toml").write_text('[project]\nname = "demo"\n\n[tool.fastship]\ntst_flags = "db"\n')
+    nb0 = repo / "ship/00_core.ipynb"
+    nb1 = repo / "ship/01_app.ipynb"
+    write_nb(new_nb([
+        mk_cell("#| default_exp core"), mk_cell("# Core", "markdown"), mk_cell("> Base.", "markdown"),
+        mk_cell("## Alpha", "markdown"), mk_cell("Returns one.", "markdown"),
+        mk_cell("#| export\ndef alpha(): return 1"),
+        mk_cell("assert alpha() == 1\nalpha()"),
+        mk_cell("## Beta", "markdown"), mk_cell("Doubles alpha.", "markdown"),
+        mk_cell("#| export\ndef beta(): return alpha() * 2"),
+        mk_cell("assert beta() == 2\nbeta()"),
+        mk_cell("#| db\nraise RuntimeError('db only')"),
+    ]), nb0)
+    write_nb(new_nb([
+        mk_cell("#| default_exp app"), mk_cell("# App", "markdown"), mk_cell("> App.", "markdown"),
+        mk_cell("#| export\nfrom demo.core import beta"),
+        mk_cell("## Run", "markdown"), mk_cell("Calls `beta`.", "markdown"),
+        mk_cell("#| export\ndef run(): return beta()"),
+        mk_cell("assert run() == 2\nrun()"),
+    ]), nb1)
+
+    assert _resolve_python(nb0) == venv_py.parent.resolve() / venv_py.name
+    r_skip = nbs.exec_nb(nb0, python=sys.executable)
+    assert r_skip.ok and len(r_skip.skipped_ids) == 1
+    assert nbs.exec_nbs(nb0, only_dirty=True, python=sys.executable).skipped == [str(nb0)]
+    r_force = nbs.exec_nb(nb0, save_outputs=False, python=sys.executable, flags="db")
+    assert not r_force.ok and r_force.failure.ename == "RuntimeError"
+
+    ch_batch = nbs.chapter_context(nb0, ["Alpha", "Beta"])
+    assert len(ch_batch) == 2 and [c.title for c in ch_batch] == ["Alpha", "Beta"]
+    sym_batch = nbs.symbol_context(["alpha", "beta"], scope=repo / "ship")
+    assert len(sym_batch) == 2 and any(c.lnhash for c in sym_batch[1].callers)
+    imp = nbs.impact("beta", scope=repo)
+    assert any(h.lnhash for h in imp.hits)
+    tr = nbs.trace_path("01_app", "00_core", scope=repo)
+    assert tr.found and any(e.lnhash for e in tr.edges)
+    assert "+def run():" in nbs.diff_nb(repo / "ship", ref_a=None)
+
+    monkeypatch.delenv("IN_TEST", raising=False)
+    ori = nbs.nb_orient(repo / "ship")
+    assert len(ori.map.notebooks) == 2
+    ver = nbs.verify_nb(repo / "ship", export=True, since=None, only_dirty=False, python=sys.executable)
+    assert ver.ok and (repo / "demo/core.py").is_file()
+    owners = nbs.generated_owner([repo / "demo/core.py", repo / "demo/app.py"])
+    assert owners[repo / "demo/core.py"] == nb0.resolve() and owners[repo / "demo/app.py"] == nb1.resolve()
+
+    bad_nb = repo / "ship/02_bad.ipynb"
+    write_nb(new_nb([
+        mk_cell("# Bad", "markdown"), mk_cell("> Flag checks.", "markdown"),
+        mk_cell("## Flags", "markdown"), mk_cell("Checks flags.", "markdown"),
+        mk_cell("#| db\ndb_only = 7"), mk_cell("#| databse\nval = db_only + 1"),
+    ]), bad_nb)
+    codes = {d.code for d in nbs.review_nb(bad_nb, include_style=False, include_arch=False).diagnostics}
+    assert {"unknown-tst-flag", "flag-cell-dependency"} <= codes
+
+
+def test_phase2_outline_surface_reexports_layers_and_multi_repo(tmp_path):
+    r1, r2 = tmp_path / "lib", tmp_path / "app"
+    for d in (r1 / "nbs", r1 / "mylib", r1 / "migrations", r1 / "tests", r2 / "ship"): d.mkdir(parents=True)
+    (r1 / "pyproject.toml").write_text('[project]\nname = "mylib"\n[project.scripts]\nmycli = "mylib.cli:main"\n[tool.fastship]\nship_path = "nbs"\ntst_flags = "db"\n')
+    (r1 / "migrations/001.sql").write_text("CREATE TABLE IF NOT EXISTS invoices (id INT);\n")
+    write_nb(new_nb([
+        mk_cell("#| default_exp core"), mk_cell("# Core", "markdown"), mk_cell("## Base", "markdown"),
+        mk_cell("Base helper.", "markdown"),
+        mk_cell("#| export\ndef _priv(v): return v\ndef compute(x: int) -> int:\n    'Double x.'\n    return _priv(x) * 2"),
+    ]), r1 / "nbs/core.ipynb")
+    write_nb(new_nb([
+        mk_cell("#| default_exp routes"), mk_cell("# Routes", "markdown"), mk_cell("## API", "markdown"),
+        mk_cell("Web routes.", "markdown"),
+        mk_cell("#| export\nimport os\nfrom mylib import compute\ndef register(app):\n    @app.get('/calc')\n    def calc(): return compute(int(os.getenv('SCALE', '1')))"),
+    ]), r1 / "nbs/routes.ipynb")
+    (r1 / "mylib/__init__.py").write_text("from .core import *\n")
+    (r1 / "tests/test_api.py").write_text("from mylib import compute\nassert compute(3) == 6\n")
+
+    (r2 / "pyproject.toml").write_text('[project]\nname = "myapp"\n')
+    write_nb(new_nb([
+        mk_cell("#| default_exp main"), mk_cell("# Main", "markdown"), mk_cell("## Run", "markdown"),
+        mk_cell("Calls `compute`.", "markdown"),
+        mk_cell("#| export\nfrom mylib import compute\ndef run_all(): return compute(5)"),
+    ]), r2 / "ship/00_main.ipynb")
+
+    # Private symbols in nb_map & nb_outline with lnhash
+    m_pub = nbs.nb_map(r1 / "nbs/core.ipynb")
+    m_all = nbs.nb_map(r1 / "nbs/core.ipynb", include_private=True)
+    assert "_priv" not in m_pub.notebooks[0].chapters[0].defs and "_priv" in m_all.notebooks[0].chapters[0].defs
+    out = nbs.nb_outline(r1 / "nbs/core.ipynb")
+    assert len(out.items) == 2 and all(it.lnhash for it in out.items)
+
+    # Runtime surface & nb_orient integration
+    surf = nbs.nb_surface(r1)
+    assert any("/calc" in r for r in surf.routes) and "SCALE" in surf.env_vars and "invoices" in surf.sql_tables and "mycli" in surf.scripts
+    ori = nbs.nb_orient(r1)
+    assert "## Surface" in str(ori) and "/calc" in str(ori)
+
+    # __init__.py star re-export resolution, ship_src_dir, convention layers, and multi-repo symbol_context
+    g = nb_graph(r1)
+    assert "compute" in g.mod_exports.get("mylib", {})
+    assert any(e.kind == "tests" and e.confidence == "resolved" and e.path == "tests/test_api.py" for e in g.edges)
+    arch = nbs.nb_arch(r1)
+    assert arch.suggested_layers == ["core", "routes"]
+    ctx = nbs.symbol_context("compute", scope=[r1, r2])
+    assert any("00_main.ipynb" in c.path for c in ctx.callers)
+
+
+def test_phase3_star_import_deps_hygiene_stale_dup_and_api_diff(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import codeskill.apidiff as ca
+
+    (tmp_path / "ship").mkdir()
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "pkg"\ndependencies = ["fastcore"]\n\n[tool.chkstyle]\nnb-narrative-skip = ["ship/01_clean.ipynb"]\n')
+    c_out = mk_cell("x = 1")
+    c_out["outputs"] = [dict(output_type="stream", text=["/Users/bob/proj/a.py\n", "z" * 20_001, "\nBearer " + "B" * 30])]
+    nb0 = tmp_path / "ship/00_a.ipynb"
+    write_nb(new_nb([
+        mk_cell("#| default_exp a"), mk_cell("# A", "markdown"), mk_cell("> A.", "markdown"),
+        mk_cell("## Star", "markdown"), mk_cell("Tests star import and hygiene.", "markdown"),
+        mk_cell("#| export\nfrom fastcore.test import *\nimport missing_dep\ntry:\n    import opt_dep\nexcept ImportError:\n    opt_dep = None"),
+        mk_cell("#| export\ndef dup_a(xs):\n    if not xs: return []\n    out = []\n    for x in xs:\n        if x > 0:\n            out.append(x + 1)\n    return out\ndef bad_ref(): return ghost_var"),
+        mk_cell("try:\n    1 / 0\nexcept Exception:\n    pass\ntry:\n    pass\nfinally:\n    try:\n        1 / 0\n    except Exception:\n        pass"),
+        c_out,
+    ]), nb0)
+    nb1 = tmp_path / "ship/01_clean.ipynb"
+    write_nb(new_nb([
+        mk_cell("#| default_exp b"), mk_cell("# B", "markdown"), mk_cell("> B.", "markdown"),
+        mk_cell("## Dup", "markdown"), mk_cell("Duplicates `dup_a`.", "markdown"),
+        mk_cell("#| export\ndef dup_b(items):\n    if not items: return []\n    res = []\n    for it in items:\n        if it > 2:\n            res.append(it + 3)\n    return res"),
+        mk_cell("v = 1  # chkstyle: ignore - unused\nassert dup_b([3]) == [6]\ndup_b([3])"),
+    ]), nb1)
+
+    fake_api = SimpleNamespace(changes=[SimpleNamespace(kind="removed", object_path="pkg.old", location="pkg/a.py", lineno=3, lnhash="3|ab|", explanation="removed")])
+    monkeypatch.setattr(ca, "api_diff", lambda *a, **k: fake_api)
+    rep = nbs.review_nb(tmp_path / "ship", include_style=True, include_arch=True, include_api_diff=True)
+    codes = {d.code for d in rep.diagnostics}
+    assert {"undefined-name", "undeclared-dependency", "output-local-path", "output-bloated", "output-secret",
+        "stale-ignore", "stale-narrative-skip", "duplicate-helper", "api-breaking-change"} <= codes
+    # Lesson silent-except flags the outer handler (line 3) but skips the finally teardown handler (line 10)
+    se_lines = [d.lineno for d in rep.diagnostics if d.code == "silent-except"]
+    assert se_lines == [3]
+    assert not any("opt_dep" in d.message for d in rep.diagnostics if d.code == "undeclared-dependency")
+
+
+def test_phase4_reuse_header_readability_py_to_nb_and_coaching(tmp_path):
+    import subprocess
+    for d in ("ship", "pkg", "tests"): (tmp_path / d).mkdir()
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "pkg"\n')
+    nb0 = tmp_path / "ship/00_core.ipynb"
+    write_nb(new_nb([
+        mk_cell("#| default_exp core"), mk_cell("# Core", "markdown"), mk_cell("> Core.", "markdown"),
+        mk_cell("#| export\nimport json\nfrom unittest import mock"),
+        mk_cell("## Helpers", "markdown"), mk_cell("Base helper.", "markdown"),
+        mk_cell("#| export\ndef norm(s): return s.strip()\n@mock.patch('pkg.x')\ndef patched_call(): return 1"),
+        mk_cell("sample_fix = norm(' hi ')\ndef make_sample(): return sample_fix"),
+        mk_cell("## Consumer", "markdown"), mk_cell("Uses `norm`.", "markdown"),
+        mk_cell("#| export\ndef use_norm(s):\n    'Clean s.'\n    return norm(s)"),
+    ]), nb0)
+
+    # 1. chapter_context reuse header + mock.patch not misclassified as HTTP route
+    ch = nbs.chapter_context(nb0, "Consumer")
+    assert "json" in ch.available_imports and "norm" in ch.prior_helpers
+    assert {"sample_fix", "make_sample"} <= set(ch.test_fixtures)
+    hdr_lines = [l for l in str(ch).split("---", 1)[0].splitlines() if l.strip()]
+    assert len(hdr_lines) < 20 and "## Available in notebook" in str(ch)
+    assert not any("patched_call" in r for r in nbs.nb_surface(tmp_path).routes)
+
+    # 2. Diff-scoped readability checks active only with `since=`
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "t@e.st"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_path, check=True)
+    nbs.edit_nb(nb0, [dict(op="insert_cell", after=read_nb(nb0).cells[-1].id, source=(
+        "#| export\ndef bad_fn(a, b, c, d, e, f, g):\n    if a:\n        for x in b:\n            if x:\n                with c: return x"))])
+    codes_all = {d.code for d in nbs.review_nb(nb0, include_style=False, include_arch=False).diagnostics}
+    codes_diff = {d.code for d in nbs.review_nb(nb0, include_style=False, include_arch=False, since="HEAD").diagnostics}
+    assert not ({"deep-nesting", "too-many-params", "missing-doc"} & codes_all)
+    assert {"deep-nesting", "too-many-params", "missing-doc"} <= codes_diff
+
+    # 3. py_to_nb: honest TODO prose, call-graph chapter grouping, and tests/ seed hints
+    (tmp_path / "pkg/parse.py").write_text(
+        'def parse_cell(s): return s.strip()\n\ndef parse_row(line):\n    return [parse_cell(c) for c in line.split(",")]\n\ndef other(): return 1\n')
+    (tmp_path / "tests/test_parse.py").write_text("from pkg.parse import parse_row\ndef test_row(): assert parse_row('a, b') == ['a', 'b']\n")
+    conv = nbs.py_to_nb(tmp_path / "pkg/parse.py")
+    conv_nb = read_nb(conv.path)
+    md_txts = [c.source for c in conv_nb.cells if c.cell_type == "markdown"]
+    assert not any("implementation." in t for t in md_txts) and any("TODO:" in t for t in md_txts)
+    assert conv.chapters == ["parse_row", "other"]
+    assert any("tests/test_parse.py::test_row" in t for t in md_txts)
+
+    # 4. narrative_plan structural coaching: @patch candidate + split suggestion
+    big_nb = tmp_path / "ship/01_big.ipynb"
+    big_cells = [mk_cell("#| default_exp big"), mk_cell("# Big", "markdown"), mk_cell("> Big.", "markdown"),
+        mk_cell("## Fat", "markdown"), mk_cell("Big class.", "markdown"),
+        mk_cell("#| export\nclass Fat:\n" + "\n".join(f"    def m{i}(self): return {i}" for i in range(6)))]
+    for i in range(9):
+        big_cells += [mk_cell(f"## Sec{i}", "markdown"), mk_cell("Desc.", "markdown"), mk_cell(f"#| export\ndef f{i}(): return {i}")]
+    write_nb(new_nb(big_cells), big_nb)
+    plan = nbs.narrative_plan(big_nb)
+    assert any("Fat" in q.detail for q in plan.patch_candidates) and plan.split_suggestions
+
+

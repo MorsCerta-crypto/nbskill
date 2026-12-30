@@ -18,10 +18,12 @@ from fastcore.meta import delegates
 from fastcore.nbio import mk_cell, read_nb, validate_nb, write_nb
 
 from .core import (_has_assertion, _parse_ast, cell_defs, cell_directives, cell_imports, cell_source, heading_info, is_eval_false,
-    is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, strip_directives, track_usage)
-from .graph import nb_graph
-from .review import _cell_lnhash, _chapter_map, _is_import_stmt, _rel
+    chapter_index_map, chapters, is_exported, is_hidden, notebook_paths, parse_cell_ast, project_root, rel_path,
+    strip_directives, track_usage)
+from .graph import nb_graph, scan_test_seeds
+from .review import _cell_lnhash, _is_import_stmt
 from .state import nb_diff_lines
+from ._review_checks import duplicate_helper_problems
 
 # %% #55f34547
 _DIR_RE = re.compile(r"^\s*#\|\s*([A-Za-z0-9_-]+)\b")
@@ -297,16 +299,21 @@ class NarrativePlan:
     hidden_tests: list[QuickWin] = field(default_factory=list)
     long_examples: list[QuickWin] = field(default_factory=list)
     test_seeds: dict = field(default_factory=dict)
+    patch_candidates: list[QuickWin] = field(default_factory=list)
+    duplicate_helpers: list[QuickWin] = field(default_factory=list)
+    split_suggestions: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool: return not self.runs and not self.long_examples
 
     def __str__(self) -> str:
-        lines = [f"{self.path}: {len(self.runs)} run(s), {len(self.unintroduced_examples)} after-prose, {len(self.hidden_tests)} hidden, {len(self.long_examples)} long, {len(self.test_seeds)} seeded"]
-        lines += [f"  - run {r.score}/{r.limit} [{r.cell_ids[0]}..{r.cell_ids[-1]}] {r.start_lnhash} syms={r.symbols[:8]} cuts={r.suggested_cuts}" for r in self.runs]
-        lines += [f"  - [{q.kind}] #{q.cell_id}:{q.lnhash} [{q.chapter}] {q.detail}" for q in self.unintroduced_examples + self.hidden_tests + self.long_examples]
-        lines += [f"  - seed `{k}`: " + ", ".join(f"{s.test_name}@{s.path}:{s.lineno}-{s.end_lineno}" for s in v[:3]) for k, v in sorted(self.test_seeds.items())[:15]]
-        return "\n".join(lines)
+        wins = self.unintroduced_examples + self.hidden_tests + self.long_examples + self.patch_candidates + self.duplicate_helpers
+        return "\n".join([
+            f"{self.path}: {len(self.runs)} run(s), {len(self.unintroduced_examples)} after-prose, {len(self.hidden_tests)} hidden, {len(self.long_examples)} long, {len(self.test_seeds)} seeded",
+            *(f"  - run {r.score}/{r.limit} [{r.cell_ids[0]}..{r.cell_ids[-1]}] {r.start_lnhash} syms={r.symbols[:8]} cuts={r.suggested_cuts}" for r in self.runs),
+            *(f"  - [{q.kind}] #{q.cell_id}:{q.lnhash} [{q.chapter}] {q.detail}" for q in wins),
+            *(f"  - [split] {s}" for s in self.split_suggestions),
+            *(f"  - seed `{k}`: " + ", ".join(f"{s.test_name}@{s.path}:{s.lineno}-{s.end_lineno}" for s in v[:3]) for k, v in sorted(self.test_seeds.items())[:15])])
 
     def _repr_markdown_(self) -> str: return f"```text\n{self}\n```"
 
@@ -316,15 +323,7 @@ def _find_test_seeds(nb_path: Path, pub_syms: set[str], tests_root: Path | None)
     root = project_root(nb_path)
     test_files = (sorted(Path(tests_root).expanduser().rglob("test_*.py")) if tests_root is not None
         else sorted(Path(m.abs_path) for m in nb_graph(root).modules.values() if m.role == "test" and Path(m.abs_path).is_file()))
-    seeds = {}
-    for tf in test_files:
-        try: tree = _parse_ast(tf.read_text(encoding="utf-8", errors="replace"))
-        except SyntaxError: continue
-        rel = _rel(tf, root)
-        for node in (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")):
-            refs = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
-            for sym in sorted(pub_syms & refs): seeds.setdefault(sym, []).append(TestSeed(sym, node.name, rel, node.lineno, node.end_lineno or node.lineno))
-    return seeds
+    return {sym: [TestSeed(sym, *row) for row in rows] for sym, rows in scan_test_seeds(root, pub_syms, test_files).items()}
 
 # %% #9ce2e134
 def _suggest_cuts(cids: list[str], id_to_idx: dict, ch_map: dict, scores: dict) -> list[str]:
@@ -354,6 +353,31 @@ def _after_prose_wins(nb, narr_cells: list, ch_map: dict, id_to_idx: dict) -> li
         after_prose = False
     return wins
 
+# %% #75b02b45
+def _structural_coaching(p: Path, nb, ch_map: dict) -> tuple:
+    patch_cands = []
+    for i, c in enumerate(nb.cells):
+        if c.get("cell_type") != "code" or not is_exported(c) or (t := parse_cell_ast(c)[0]) is None: continue
+        for n in t.body:
+            if not isinstance(n, ast.ClassDef): continue
+            meths, span = sum(isinstance(b, (ast.FunctionDef, ast.AsyncFunctionDef)) for b in n.body), (n.end_lineno or n.lineno) - n.lineno + 1
+            if meths >= 5 or span >= 40:
+                patch_cands.append(QuickWin("patch-candidate", str(c.get("id", "")), ch_map.get(i, ""), _cell_lnhash(c, n.lineno),
+                    f"class `{n.name}` ({meths} methods, {span} lines) can extract methods with `@patch`"))
+    root, rel = project_root(p), rel_path(p, project_root(p))
+    mk = lambda _k, _c, r, msg, cell=None, chapter="", lineno=0, **_kw: (r, cell, chapter, lineno, msg)
+    dups = [QuickWin("duplicate-helper", str(c.get("id", "")) if c is not None else "", ch, _cell_lnhash(c, lno) if c is not None else "", msg)
+        for r, c, ch, lno, msg in duplicate_helper_problems(nb_graph(root), mk) if r == rel]
+    exp_chaps = [(ch.title, sum(len(cell_source(c).splitlines()) for c in ch.cells if c.get("cell_type") == "code" and is_exported(c)))
+        for ch in chapters(nb) if ch.defs]
+    tot, splits = sum(ln for _, ln in exp_chaps), []
+    if len(exp_chaps) >= 2 and (tot > 600 or len(exp_chaps) > 8):
+        acc = [sum(ln for _, ln in exp_chaps[:k + 1]) for k in range(len(exp_chaps))]
+        mid = next((max(1, min(k + 1, len(exp_chaps) - 1)) for k, v in enumerate(acc) if v >= tot / 2), len(exp_chaps) // 2)
+        a, b = sum(ln for _, ln in exp_chaps[:mid]), sum(ln for _, ln in exp_chaps[mid:])
+        splits.append(f"Split around `## {exp_chaps[mid][0]}` (~{a} + {b} exported lines across {len(exp_chaps)} chapters)")
+    return patch_cands, dups, splits
+
 # %% #3c27fdd0
 @track_usage
 def narrative_plan(
@@ -365,7 +389,7 @@ def narrative_plan(
     p = Path(path).expanduser()
     nb = read_nb(p)
     _, narr_cells, *_ = chk_core._notebook_cells(nb, str(p))
-    ch_map, id_to_idx = _chapter_map(nb), {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
+    ch_map, id_to_idx = chapter_index_map(nb), {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
     scores = {c["id"]: chk_core._statement_score(c) for c in narr_cells if c is not None}
     runs, long_ex = [], []
     for iss in chk_core.check_nb(nb, str(p)):
@@ -383,7 +407,7 @@ def narrative_plan(
         and not _skip_cell(c, cell_source(c)) and (t := parse_cell_ast(c)[0]) is not None and _has_assertion(t)]
     pub_syms = {d.name for c in nb.cells if is_exported(c) for d in cell_defs(c) if d.is_public}
     return NarrativePlan(str(p), runs, _after_prose_wins(nb, narr_cells, ch_map, id_to_idx), hidden, long_ex,
-        _find_test_seeds(p, pub_syms, Path(tests_root) if tests_root is not None else None))
+        _find_test_seeds(p, pub_syms, Path(tests_root) if tests_root is not None else None), *_structural_coaching(p, nb, ch_map))
 
 # %% #b440b216
 @track_usage
@@ -393,5 +417,5 @@ def narrative_skip_list(
     "Return sorted relative notebook paths under `root` that still trigger `chkstyle` narrative rules."
     p = Path(root).expanduser()
     base = project_root(p)
-    return sorted(_rel(nb_p, base) for nb_p in notebook_paths(p)
+    return sorted(rel_path(nb_p, base) for nb_p in notebook_paths(p)
         if any(i.rule in chk_core.NB_NARRATIVE_RULES for i in chk_core.check_nb(read_nb(nb_p), str(nb_p))))

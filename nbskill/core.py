@@ -6,21 +6,25 @@
 __all__ = ['cell_source', 'source_hash', 'find_cell_idx', 'cell_directives', 'directive_enabled', 'strip_directives',
            'cell_export_kind', 'cell_export_override', 'cell_export_module', 'is_exported', 'is_hidden',
            'is_eval_false', 'DefInfo', 'ImportInfo', 'clean_python_source', 'parse_cell_ast', 'cell_defs',
-           'cell_imports', 'Chapter', 'heading_info', 'parse_cells', 'chapters', 'usage_log_path', 'track_usage',
-           'notebook_paths', 'project_root', 'package_name', 'is_generated_py', 'generated_owner_ref',
-           'generated_owner', 'notebook_default_exp', 'exported_py_path', 'notebook_export_targets',
-           'generated_py_paths', 'handwritten_py_paths']
+           'cell_imports', 'Chapter', 'heading_info', 'parse_cells', 'chapters', 'nb_title_subtitle',
+           'chapter_index_map', 'usage_log_path', 'track_usage', 'notebook_paths', 'project_root', 'package_name',
+           'rel_path', 'source_dirs', 'notebook_cache', 'read_nb_cached', 'source_lnhash', 'tst_flags_for',
+           'cell_eval_eligible', 'is_generated_py', 'generated_owner_ref', 'generated_owner', 'notebook_default_exp',
+           'exported_py_path', 'notebook_export_targets', 'generated_py_paths', 'handwritten_py_paths']
 
 # %% #8315ec5f
 import ast, hashlib, inspect, json, os, re, time, tomllib, warnings
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
 
 from fastcore.nbio import does_cell_eval, find_id, mk_cell, nb_frontmatter, read_nb
+from fastcore.tools import lnhash
 
 # %% #2824d435
+_NB_CACHE = ContextVar("nbskill_nb_cache")
 _DIRECTIVE_RE = re.compile(r"^#\|\s*([A-Za-z0-9_-]+)(?:(?:\s*:\s*|\s+)(.*))?$")
 _EXPORT_KEYS = frozenset({"export", "exports", "exporti"})
 
@@ -45,8 +49,11 @@ def find_cell_idx(nb, cell_id: str) -> int:
 # %% #e79a520f
 def cell_directives(cell) -> dict[str, str]:
     "Merge notebook directives from cell metadata and leading `#|` lines (source wins)."
+    if (c := _NB_CACHE.get(None)) is not None and (hit := c["dirs"].get(id(cell))) is not None and hit[0] is cell: return hit[1]
     parsed = mk_cell(cell_source(cell), cell_type=cell.get("cell_type", "code"), metadata=cell.get("metadata", {}))
-    return {k: v or "true" for k, v in parsed.directives.items()}
+    res = {k: v or "true" for k, v in parsed.directives.items()}
+    if (c := _NB_CACHE.get(None)) is not None: c["dirs"][id(cell)] = (cell, res)
+    return res
 
 def directive_enabled(dirs: dict[str, str], *keys: str) -> bool:
     "True when any key in `keys` is set in `dirs` to a non-falsy value."
@@ -144,11 +151,16 @@ def _parse_ast(src: str) -> ast.Module:
 
 def parse_cell_ast(cell) -> tuple[ast.Module | None, SyntaxError | None]:
     "Parse a code cell into `(tree, syntax_error)`; non-code and magic cells return `(None, None)`."
-    if cell.get("cell_type") != "code": return None, None
-    cleaned = clean_python_source(cell_source(cell))
-    if not cleaned or not cleaned.strip(): return None, None
-    try: return _parse_ast(cleaned), None
-    except SyntaxError as exc: return None, exc
+    if (c := _NB_CACHE.get(None)) is not None and (hit := c["ast"].get(id(cell))) is not None and hit[0] is cell: return hit[1]
+    if cell.get("cell_type") != "code": res = (None, None)
+    else:
+        cleaned = clean_python_source(cell_source(cell))
+        if not cleaned or not cleaned.strip(): res = (None, None)
+        else:
+            try: res = (_parse_ast(cleaned), None)
+            except SyntaxError as exc: res = (None, exc)
+    if (c := _NB_CACHE.get(None)) is not None: c["ast"][id(cell)] = (cell, res)
+    return res
 
 # %% #6db4f443
 def _is_patch_dec(d) -> bool:
@@ -179,20 +191,22 @@ def _decorator_names(node) -> tuple[str, ...]:
 
 def cell_defs(cell) -> list[DefInfo]:
     "Return top-level function, class, and `@patch` definitions in `cell`."
+    if (c := _NB_CACHE.get(None)) is not None and (hit := c["defs"].get(id(cell))) is not None and hit[0] is cell: return hit[1]
     tree, _ = parse_cell_ast(cell)
-    if tree is None: return []
-    exp_kind = cell_export_kind(cell)
-    defs = []
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            recv = _patch_receiver(node)
-            kind = "patch" if recv else ("async_function" if isinstance(node, ast.AsyncFunctionDef) else "function")
-            defs.append(DefInfo(node.name, kind, node.lineno, node.end_lineno or node.lineno,
-                recv, not node.name.startswith("_"), (), _delegates_target(node), exp_kind, _decorator_names(node)))
-        elif isinstance(node, ast.ClassDef):
-            bases = tuple(ast.unparse(b) for b in node.bases)
-            defs.append(DefInfo(node.name, "class", node.lineno, node.end_lineno or node.lineno,
-                "", not node.name.startswith("_"), bases, _delegates_target(node), exp_kind, _decorator_names(node)))
+    if tree is None: defs = []
+    else:
+        exp_kind, defs = cell_export_kind(cell), []
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                recv = _patch_receiver(node)
+                kind = "patch" if recv else ("async_function" if isinstance(node, ast.AsyncFunctionDef) else "function")
+                defs.append(DefInfo(node.name, kind, node.lineno, node.end_lineno or node.lineno,
+                    recv, not node.name.startswith("_"), (), _delegates_target(node), exp_kind, _decorator_names(node)))
+            elif isinstance(node, ast.ClassDef):
+                bases = tuple(ast.unparse(b) for b in node.bases)
+                defs.append(DefInfo(node.name, "class", node.lineno, node.end_lineno or node.lineno,
+                    "", not node.name.startswith("_"), bases, _delegates_target(node), exp_kind, _decorator_names(node)))
+    if (c := _NB_CACHE.get(None)) is not None: c["defs"][id(cell)] = (cell, defs)
     return defs
 
 # %% #c9764e5e
@@ -261,12 +275,12 @@ def parse_cells(text: str) -> list:
     return blocks
 
 # %% #495679a1
-def chapters(nb) -> list[Chapter]:
+def chapters(nb, *, include_private: bool = False) -> list[Chapter]:
     "Split `nb` into H2 chapters, keeping leading cells before the first H2 in `Notebook head`."
     cells = list(nb.cells)
     starts = [(i, h[1]) for i, c in enumerate(cells) if (h := heading_info(c)) and h[0] == 2]
     if not starts:
-        defs = [d.name for c in cells if is_exported(c) for d in cell_defs(c) if d.is_public]
+        defs = [d.name for c in cells if is_exported(c) for d in cell_defs(c) if include_private or d.is_public]
         return [Chapter("Notebook", 1, 0, len(cells), cells, defs)]
     spans = [("Notebook head", 1, 0, starts[0][0])] if starts[0][0] > 0 else []
     for pos, (idx, title) in enumerate(starts):
@@ -275,9 +289,25 @@ def chapters(nb) -> list[Chapter]:
     out = []
     for title, lvl, s, e in spans:
         chunk = cells[s:e]
-        defs = [d.name for c in chunk if is_exported(c) for d in cell_defs(c) if d.is_public]
+        defs = [d.name for c in chunk if is_exported(c) for d in cell_defs(c) if include_private or d.is_public]
         out.append(Chapter(title, lvl, s, e, chunk, defs))
     return out
+
+# %% #bfa21ad7
+def nb_title_subtitle(nb) -> tuple[str, str]:
+    "Return `(title, subtitle)` from the opening Markdown cells of `nb`."
+    title, sub = "", ""
+    for c in nb.cells[:6]:
+        if c.get("cell_type") != "markdown": continue
+        for line in cell_source(c).splitlines():
+            s = line.strip()
+            if not title and s.startswith("# "): title = s[2:].strip()
+            elif not sub and s.startswith(">"): sub = s[1:].strip()
+    return title or "(untitled)", sub
+
+def chapter_index_map(nb) -> dict[int, str]:
+    "Map every cell index in `nb` to its containing H2 chapter title."
+    return {i: ch.title for ch in chapters(nb) for i in range(ch.start, ch.end)}
 
 # %% #ea888808
 _ASSERT_FUNCS = frozenset({"test_eq", "test_ne", "test_fail", "expect_fail", "test_close", "test_is", "test_stdout", "test_warns", "test_shuffled", "test"})
@@ -393,6 +423,69 @@ def package_name(path: str | Path = ".") -> str | None:
     pkg = fs_cfg.get("lib_path") or fs_cfg.get("lib-path") or fs_cfg.get("package") or cfg.get("project", {}).get("name", "").replace("-", "_")
     return pkg or None
 
+
+# %% #1fb0e2ed
+def rel_path(path: str | Path, root: str | Path) -> str:
+    "Return `path` relative to `root` as a POSIX string, falling back to `str(path)`."
+    try: return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError: return str(path)
+
+def source_dirs(root: Path) -> tuple[str, ...]:
+    "Return configured Fastship notebook source directory names relative to `root`."
+    try:
+        src = Path(__import__("fastship.config", fromlist=["ship_src_dir"]).ship_src_dir(root)).resolve()
+        rel = src.relative_to(root.resolve()).as_posix()
+        if rel and rel != ".": return (rel, "ship") if rel != "ship" else ("ship",)
+    except (ImportError, ValueError, OSError): return ("ship", "nbs")
+    return ("ship", "nbs")
+
+# %% #c2746030
+@contextmanager
+def notebook_cache():
+    "Cache parsed notebooks, cell directives, ASTs, and defs within a read-only pass (re-entrant)."
+    if (existing := _NB_CACHE.get(None)) is not None:
+        yield existing["nbs"]
+        return
+    cache = dict(nbs={}, dirs={}, ast={}, defs={}, py_lines={})
+    tok = _NB_CACHE.set(cache)
+    try: yield cache["nbs"]
+    finally: _NB_CACHE.reset(tok)
+
+def read_nb_cached(path: str | Path):
+    "Read `path` using the active `notebook_cache()` if open, else read directly from disk."
+    p = Path(path).expanduser()
+    cache = _NB_CACHE.get(None)
+    if cache is None: return read_nb(p)
+    key = p.resolve()
+    if key not in cache["nbs"]: cache["nbs"][key] = read_nb(p)
+    return cache["nbs"][key]
+
+
+
+# %% #80666878
+def source_lnhash(path: str | Path, lineno: int, cell_id: str = "") -> str:
+    "Return the `lnhash` address for 1-based `lineno` in a notebook cell or `.py` file."
+    if lineno < 1 or not (p := Path(path)).is_file(): return ""
+    if p.suffix == ".ipynb":
+        cell = next((c for c in read_nb_cached(p).cells if str(c.get("id", "")) == cell_id), None) if cell_id else None
+        lines = cell_source(cell).splitlines() if cell is not None else []
+    else:
+        cache, key = _NB_CACHE.get(None), p.resolve()
+        lines = cache["py_lines"][key] if (cache is not None and key in cache["py_lines"]) else p.read_text(encoding="utf-8", errors="replace").splitlines()
+        if cache is not None: cache["py_lines"][key] = lines
+    return lnhash(lineno, lines[lineno - 1]) if lineno <= len(lines) else ""
+
+def tst_flags_for(path: str | Path) -> frozenset[str]:
+    "Return configured Fastship `tst_flags` for the project containing `path`."
+    try: raw = __import__("fastship.config", fromlist=["get_config"]).get_config(project_root(path)).tst_flags or ""
+    except Exception: return frozenset()
+    return frozenset(raw.split() if isinstance(raw, str) else raw)
+
+
+def cell_eval_eligible(cell, default_eval: bool = True, skip_flags: frozenset[str] = frozenset(), force_flags: frozenset[str] = frozenset()) -> bool:
+    "True when `cell` runs under Fastship `eval` and `tst_flags` rules."
+    return (skip_flags - force_flags).isdisjoint(dirs := cell_directives(cell)) and does_cell_eval(cell, default_eval, dirs)
+
 # %% #e583d97a
 def is_generated_py(py_path: str | Path) -> bool:
     "True when `py_path` carries a notebook exporter's `# AUTOGENERATED!` banner."
@@ -410,10 +503,10 @@ def generated_owner_ref(py_path: str | Path) -> Path | None:
     return (p.parent / m.group(1)).resolve() if m else None
 
 @track_usage
-def generated_owner(py_path: str | Path) -> Path | None:
-    "Return the owning `.ipynb` for a Fastship-generated `.py` file, or `None` if hand-written."
-    owner = generated_owner_ref(py_path)
-    return owner if owner is not None and owner.is_file() else None
+def generated_owner(py_path: str | Path | list | tuple) -> Path | None | dict[Path, Path | None]:
+    "Return the owning `.ipynb` for a Fastship-generated `.py` file (or a `{path: owner}` dict for a sequence)."
+    if isinstance(py_path, (list, tuple)): return {Path(p).expanduser(): generated_owner(p) for p in py_path}
+    return owner if (owner := generated_owner_ref(py_path)) is not None and owner.is_file() else None
 
 # %% #fc8e66e1
 def _module_py_path(root: Path, pkg: str, mod: str) -> Path: return root / pkg / Path(*mod.split(".")).with_suffix(".py")
@@ -426,7 +519,7 @@ def notebook_default_exp(nb) -> str | None:
 def exported_py_path(nb_path: str | Path, nb=None) -> Path | None:
     "Return the generated `.py` path declared by `default_exp` in `nb_path`, or `None`."
     p = Path(nb_path).expanduser().resolve()
-    nb = nb or read_nb(p)
+    nb = nb or read_nb_cached(p)
     mod = notebook_default_exp(nb)
     if not mod: return None
     root = project_root(p)
@@ -437,7 +530,7 @@ def exported_py_path(nb_path: str | Path, nb=None) -> Path | None:
 def notebook_export_targets(nb_path: str | Path, nb=None) -> dict[str, Path]:
     "Return `{module: py_path}` for the module owned by `nb_path`."
     p = Path(nb_path).expanduser().resolve()
-    nb = nb or read_nb(p)
+    nb = nb or read_nb_cached(p)
     root = project_root(p)
     pkg = package_name(root)
     default_exp = notebook_default_exp(nb)

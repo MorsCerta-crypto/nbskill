@@ -43,7 +43,7 @@ assert project_map.notebooks and arch.counts["library"] and report.ok
 Markdown(arch._repr_markdown_())
 ```
 
-**Architecture** `nbskill` — 10 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 450 symbols, 1635 edges
+**Architecture** `nbskill` — 10 library nbs, 1 unexported, 3 handwritten `.py`, 3 tests · 454 symbols, 1654 edges
 
 | Module | Layer | In | Out | Title |
 |--- |--- |--- |--- |--- |

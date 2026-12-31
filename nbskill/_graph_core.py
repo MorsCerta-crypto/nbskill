@@ -567,11 +567,11 @@ def _emit_type_edges(cell_syms: list, bindings: dict, by_class: dict, by_name: d
     for symbol in cell_syms: _symbol_type_edges(symbol, bindings, by_class, by_name, add_edge)
 
 # %% #352b4dbc
-def _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, add_edge):
+def _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, add_edge, node_syms, syms_by_cell):
     nb, ch_by_idx, default_exp, pkg = entry
     bindings, mod_aliases = defaultdict(list), {}
-    for s in g.symbols.values():
-        if s.node_id == rel and s.kind != "method": bindings[s.name].append(s.uid)
+    for s in node_syms:
+        if s.kind != "method": bindings[s.name].append(s.uid)
     for idx, cell in enumerate(nb.cells):
         if cell.get("cell_type") != "code": continue
         cid, ch = str(cell.get("id", f"cell-{idx}")), ch_by_idx.get(idx, "")
@@ -582,7 +582,7 @@ def _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, add_
         cur_mod = _qual_mod(pkg, raw_mod)
         imps = [(i.module, i.name, i.alias, i.lineno, i.is_star) for i in cell_imports(cell, include_lazy=True)]
         _bind_imports(g, rel, imps, cur_mod, cid, ch, exp, bindings, mod_aliases, imp_adj, add_edge, is_pkg=(raw_mod == "__init__" or raw_mod.endswith(".__init__")))
-        cell_syms = [s for s in g.symbols.values() if s.node_id == rel and s.cell_id == cid]
+        cell_syms = syms_by_cell.get((rel, cid), ())
         _emit_calls(g, rel, tree, bindings, mod_aliases, {s.name: s.uid for s in cell_syms if s.kind != "method"}, cid, ch, not exp, by_name, patch_names, add_edge)
         _emit_type_edges(cell_syms, bindings, by_class, by_name, add_edge)
     for ref, cid, ch in g.doc_refs.get(rel, ()):
@@ -592,7 +592,10 @@ def _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, add_
 # %% #a0a5ce5d
 def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
     by_name, by_class, patch_names = defaultdict(list), defaultdict(list), set()
+    syms_by_node, syms_by_cell = defaultdict(list), defaultdict(list)
     for s in g.symbols.values():
+        syms_by_node[s.node_id].append(s)
+        if s.cell_id: syms_by_cell[(s.node_id, s.cell_id)].append(s)
         if s.kind != "method" or not s.name.startswith("__"): by_name[s.name].append(s.uid)
         if s.kind == "class": by_class[s.name].append(s.uid)
         elif s.kind == "patch": patch_names.add(s.name)
@@ -603,10 +606,11 @@ def _resolve_edges(g: ProjectGraph, raw_cells: dict, raw_pys: dict) -> dict:
         if src == dst or key in edge_seen: return
         edge_seen.add(key)
         g.edges.append(GraphEdge(src, dst, kind, conf, path, cid, ch, ln))
-    for rel, entry in raw_cells.items(): _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, _add_edge)
+    for rel, entry in raw_cells.items():
+        _notebook_edges(g, rel, entry, by_name, by_class, patch_names, imp_adj, _add_edge, syms_by_node.get(rel, ()), syms_by_cell)
     for rel, (tree, mod, role, imps) in raw_pys.items():
         bindings, mod_aliases = defaultdict(list), {}
-        py_syms = [s for s in g.symbols.values() if s.node_id == rel]
+        py_syms = syms_by_node.get(rel, ())
         py_owners = {s.name: s.uid for s in py_syms if s.kind != "method"}
         for nm, uid in py_owners.items(): bindings[nm].append(uid)
         _bind_imports(g, rel, imps, mod, "", "", role != "test", bindings, mod_aliases, imp_adj, _add_edge, is_pkg=rel.endswith('/__init__.py') or rel == '__init__.py')

@@ -474,8 +474,11 @@ def test_phase1_review_single_nb_arch_config_summary_and_since(tmp_path):
         ["git", "config", "user.name", "T"], ["git", "add", "."], ["git", "commit", "-m", "init"]):
         subprocess.run(cmd, cwd=tmp_path, check=True, capture_output=True)
     rep_clean = nbs.review_nb(tmp_path / "ship", include_style=False, since="HEAD")
-    assert rep_clean.diagnostics == [] and rep_clean.suppressed
-    assert "Legacy (unchanged since HEAD):" in rep_clean.summary()
+    assert rep_clean.diagnostics == [] and rep_clean.suppressed == []
+    nbs.edit_nb(nb_core, [dict(op="insert_cell", after=read_nb(nb_core).cells[-1].id, source="ok = 1")])
+    rep_edited = nbs.review_nb(tmp_path / "ship", include_style=False, since="HEAD")
+    assert not any(d.code == "forbidden-layer-import" for d in rep_edited.diagnostics) and any(d.code == "forbidden-layer-import" for d in rep_edited.suppressed)
+    assert "Legacy (unchanged since HEAD):" in rep_edited.summary()
 
 
 def test_phase1_exec_subprocess_and_trace_on_error(tmp_path):
@@ -744,5 +747,53 @@ def test_phase4_reuse_header_readability_py_to_nb_and_coaching(tmp_path):
     write_nb(new_nb(big_cells), big_nb)
     plan = nbs.narrative_plan(big_nb)
     assert any("Fat" in q.detail for q in plan.patch_candidates) and plan.split_suggestions
+
+
+def test_review_nb_list_gitignore_early_since_and_target_venv_deps(tmp_path, monkeypatch):
+    import subprocess
+    from nbskill.core import handwritten_py_paths
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\ndependencies = ["cadquery-ocp-novtk==7.9"]\n')
+    (tmp_path / ".gitignore").write_text("artifacts/\n")
+    (tmp_path / "ship").mkdir()
+    (tmp_path / "artifacts/sub").mkdir(parents=True)
+    (tmp_path / "artifacts/sub/ignored.py").write_text("def noise(): return 1\n")
+    # Synthetic target .venv dist-info mapping top-level `OCP` -> `cadquery-ocp-novtk`
+    sp = tmp_path / ".venv/lib/python3.13/site-packages"
+    di = sp / "cadquery_ocp_novtk-7.9.dist-info"
+    di.mkdir(parents=True)
+    (tmp_path / ".venv/bin").mkdir(parents=True)
+    (tmp_path / ".venv/bin/python").write_text("#!/bin/sh\n")
+    (di / "METADATA").write_text("Metadata-Version: 2.1\nName: cadquery-ocp-novtk\nVersion: 7.9\n")
+    (di / "top_level.txt").write_text("OCP\n")
+    nb_a = tmp_path / "ship/00_a.ipynb"
+    nb_b = tmp_path / "ship/01_b.ipynb"
+    write_nb(new_nb([mk_cell("#| default_exp a"), mk_cell("# A", "markdown"), mk_cell("> A.", "markdown"),
+        mk_cell("## Cad", "markdown"), mk_cell("Uses OCP.", "markdown"),
+        mk_cell("#| export\nimport OCP\ndef build(): return OCP"), mk_cell("assert build() is not None")]), nb_a)
+    write_nb(new_nb([mk_cell("#| default_exp b"), mk_cell("# B", "markdown"), mk_cell("> B.", "markdown"),
+        mk_cell("## Bad", "markdown"), mk_cell("Undeclared dep.", "markdown"),
+        mk_cell("#| export\nimport missing_third_party_pkg\ndef run(): return missing_third_party_pkg"),
+        mk_cell("assert run() is not None")]), nb_b)
+    for cmd in (["git", "init", "-b", "main"], ["git", "config", "user.email", "t@e.com"],
+        ["git", "config", "user.name", "T"], ["git", "add", "."], ["git", "commit", "-m", "init"]):
+        subprocess.run(cmd, cwd=tmp_path, check=True, capture_output=True)
+
+    # 1. gitignore-aware discovery skips gitignored artifacts/
+    assert not any("artifacts" in str(p) for p in handwritten_py_paths(tmp_path))
+    # 2. list[Path] support + target-.venv distribution resolution (`OCP` resolved, `missing_third_party_pkg` flagged)
+    rep_list = nbs.review_nb([nb_a, nb_b], include_style=False, include_arch=False)
+    assert rep_list.path == "2 notebook(s)" and set(rep_list.metrics) == {"ship/00_a.ipynb", "ship/01_b.ipynb"}
+    undecl = [(d.path, d.message) for d in rep_list.diagnostics if d.code == "undeclared-dependency"]
+    assert len(undecl) == 1 and undecl[0][0] == "ship/01_b.ipynb" and "OCP" not in str(undecl)
+    assert nbs.review_nb([], include_style=False).ok
+    # 3. `since=` skips unchanged notebooks before running chkstyle / AST checks
+    seen_chk = []
+    import nbskill.review as rev_mod
+    orig_chk = rev_mod._run_chkstyle
+    monkeypatch.setattr(rev_mod, "_run_chkstyle", lambda nb_p, *a, **kw: (seen_chk.append(nb_p.name) or orig_chk(nb_p, *a, **kw)))
+    nbs.edit_nb(nb_a, [dict(op="insert_cell", after=read_nb(nb_a).cells[-1].id, source="x = 1")])
+    rep_since = nbs.review_nb(tmp_path / "ship", include_style=True, include_arch=False, since="HEAD")
+    assert seen_chk == ["00_a.ipynb"] and set(rep_since.metrics) == {"ship/00_a.ipynb"}
 
 

@@ -676,20 +676,23 @@ def _split_since(diags: list[Diagnostic], changed: set[str], cells_by_file: dict
     return active, suppressed
 
 # %% #f2ee60fe
-def _type_problems(path: Path, reviewed: dict) -> list[Diagnostic]:
+def _type_problems(targets, reviewed: dict) -> list[Diagnostic]:
     from codeskill.typecheck import type_check
-    problems = []
-    for i in type_check(path, since=None).issues:
-        if i.path not in reviewed: continue
-        problems.append(Diagnostic(i.rule, "type", i.severity, i.path, i.message, i.cell_id,
-            reviewed[i.path].get(i.cell_id, ""), i.lineno, source="codeskill", lnhash=i.lnhash))
+    problems, seen = [], set()
+    for t in (targets if isinstance(targets, (list, tuple)) else [targets]):
+        for i in type_check(t, since=None).issues:
+            key = (i.path, i.cell_id, i.lineno, i.rule, i.message)
+            if i.path not in reviewed or key in seen: continue
+            seen.add(key)
+            problems.append(Diagnostic(i.rule, "type", i.severity, i.path, i.message, i.cell_id,
+                reviewed[i.path].get(i.cell_id, ""), i.lineno, source="codeskill", lnhash=i.lnhash))
     return problems
 
 # %% #d8ecc1c5
 @track_usage  # chkstyle: ignore - Aggregate the independent checks before the complete review example.
 @notebook_cache()
 def review_nb(
-    path: str | Path = ".",  # Notebook or directory to review
+    path: str | Path | list | tuple = ".",  # Notebook, directory, or sequence of paths to review
     *,
     include_style: bool = True,  # Include `chkstyle` code and baseline narrative findings
     include_arch: bool = True,  # Include project-wide architecture and concept checks
@@ -702,19 +705,24 @@ def review_nb(
     """Run structural, state, narrative, architecture, and optional style/type diagnostics on notebooks under `path`.
 
     Returns a `ReviewReport` (`.diagnostics`/`.findings`, iterable/indexable, `.ok`, `.counts`, `.summary()`, `.suppressed`)."""
-    p = Path(path).expanduser()
-    root = project_root(p)
+    is_seq = isinstance(path, (list, tuple))
+    raw_paths = [Path(x).expanduser() for x in path] if is_seq else [Path(path).expanduser()]
+    is_dir = not is_seq and raw_paths[0].is_dir()
+    nb_list = list({nb_p.resolve(): nb_p for rp in raw_paths for nb_p in notebook_paths(rp)}.values())
+    root = project_root(nb_list[0] if nb_list else (raw_paths[0] if raw_paths else "."))
+    label = f"{len(nb_list)} notebook(s)" if is_seq else str(raw_paths[0])
     cfg = _load_nbskill_config(root)
     ignore_codes, skip_pats = set(cfg.get("ignore", [])), list(cfg.get("skip_paths", []))
+    changed, cells_by_file = _changed_targets_since(root, since) if since else (None, {})
+    target_nbs = [(nb_p, rel) for nb_p, rel in ((nb_p, rel_path(nb_p, root)) for nb_p in nb_list)
+        if not (skip_pats and _skip_path(rel, skip_pats)) and (changed is None or rel in changed)]
     diags, metrics = [], {}
-    graph = nb_graph(root if p.is_file() else p) if include_arch else None
+    graph = nb_graph(root if not is_dir else raw_paths[0]) if include_arch and target_nbs else None
     known_exports = {m: set(syms) for m, syms in graph.mod_exports.items()} if graph else None
     multi_owner = {m for m, nbs in graph.mod_to_nodes.items() if len(nbs) > 1} if graph else None
     proj_flags, reviewed, chk_by_rel = tst_flags_for(root), {}, {}
     known_mods = (set(graph.mod_to_nodes) | set(known_exports or ())) if graph else set()
-    for nb_path in notebook_paths(p):
-        rel = rel_path(nb_path, root)
-        if skip_pats and _skip_path(rel, skip_pats): continue
+    for nb_path, rel in target_nbs:
         nb = read_nb_cached(nb_path)
         ch_map = chapter_index_map(nb)
         id_to_idx = {str(c.get("id", "")): i for i, c in enumerate(nb.cells)}
@@ -733,18 +741,16 @@ def review_nb(
         hide_n = sum(c.get("cell_type") == "code" and is_hidden(c) for c in nb.cells)
         metrics[rel] = dict(cells=len(nb.cells), code=code_n, hidden=hide_n, hidden_pct=round(100 * hide_n / code_n) if code_n else 0)
     if graph is not None:
-        arch_diags = _architecture_problems(graph, root, check_orphans=p.is_dir(), cfg=cfg)
-        if p.is_file(): arch_diags = [d for d in arch_diags if d.path in reviewed]
+        arch_diags = _architecture_problems(graph, root, check_orphans=is_dir, cfg=cfg)
+        if not is_dir or since: arch_diags = [d for d in arch_diags if d.path in reviewed]
         diags.extend(arch_diags)
-    if include_style and p.is_dir(): diags.extend(stale_narrative_skip_problems(root, set(reviewed), chk_by_rel, _diag))
-    if include_types and reviewed: diags.extend(_type_problems(p, reviewed))
+    if include_style and is_dir: diags.extend(stale_narrative_skip_problems(root, set(reviewed), chk_by_rel, _diag))
+    if include_types and reviewed: diags.extend(_type_problems(raw_paths[0] if is_dir else [nb_p for nb_p, _ in target_nbs], reviewed))
     if include_api_diff: diags.extend(api_diff_problems(root, api_base, Diagnostic))
     chk_mixed = {(d.path, d.cell_id) for d in diags if d.source == "chkstyle" and d.code == "mixed-imports"}
     diags = [d for d in diags if d.code not in ignore_codes and not (d.source == "nbskill" and d.code == "mixed-import-cell" and (d.path, d.cell_id) in chk_mixed)]
     suppressed = []
-    if since:
-        changed, cells_by_file = _changed_targets_since(root, since)
-        diags, suppressed = _split_since(diags, changed, cells_by_file)
-    report = ReviewReport(str(p), diags, metrics, suppressed, since)
+    if since: diags, suppressed = _split_since(diags, changed, cells_by_file)
+    report = ReviewReport(label, diags, metrics, suppressed, since)
     if strict and diags: raise RuntimeError(str(report))
     return report

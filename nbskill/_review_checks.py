@@ -7,11 +7,11 @@ __all__ = ['resolve_star_exports', 'undeclared_dep_problems', 'output_hygiene_pr
            'stale_narrative_skip_problems', 'duplicate_helper_problems', 'api_diff_problems', 'readability_problems']
 
 # %% #549ddb67
-import ast, copy, hashlib, importlib, importlib.metadata, io, re, sys, tokenize, tomllib
+import ast, copy, hashlib, importlib, importlib.metadata, io, os, re, sys, tokenize, tomllib
 from collections import defaultdict
 from pathlib import Path
 
-from .core import (_decorator_names, cell_imports, cell_source, chapter_index_map, is_exported,
+from .core import (_decorator_names, _resolve_python, cell_imports, cell_source, chapter_index_map, is_exported,
     package_name, parse_cell_ast, read_nb_cached)
 
 # %% #f3db670a
@@ -30,36 +30,57 @@ def resolve_star_exports(mod_name: str) -> frozenset[str] | None:
 
 # %% #b82a52e4
 _DEP_NAME_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)")
-_PKGS_DIST_CACHE, _DECL_DIST_CACHE = None, {}
+_ENV_META_CACHE, _DECL_DIST_CACHE = {}, {}
 
 def _norm_dist(name: str) -> str: return name.lower().replace("-", "_")
 
-def _pkgs_distributions() -> dict:
-    global _PKGS_DIST_CACHE
-    if _PKGS_DIST_CACHE is None:
-        _PKGS_DIST_CACHE = {_norm_dist(k): {_norm_dist(v) for v in vs} for k, vs in importlib.metadata.packages_distributions().items()}
-    return _PKGS_DIST_CACHE
+def _venv_site_dirs(root: Path | None) -> tuple[str, ...]:
+    if root is None: return ()
+    py = _resolve_python(root)
+    if os.path.abspath(py) == os.path.abspath(sys.executable) or py.parent.parent == Path(os.path.abspath(sys.prefix)): return ()
+    venv = py.parent.parent
+    return tuple(sorted(str(p) for p in (*venv.glob("lib/python*/site-packages"), venv / "Lib/site-packages") if p.is_dir()))
 
-def _expand_requires(dists: set[str]) -> frozenset[str]:
-    out = set(dists)
-    for d in dists:
-        try: reqs = importlib.metadata.requires(d) or ()
-        except importlib.metadata.PackageNotFoundError: continue
-        out.update(_norm_dist(m.group(1)) for r in reqs if "; extra ==" not in r and (m := _DEP_NAME_RE.match(r)))
+# %% #76ae9ef0
+def _dist_top_levels(dist) -> set[str]:
+    if txt := dist.read_text("top_level.txt"): return {ln.strip() for ln in txt.splitlines() if ln.strip()}
+    return {f.parts[0] for f in (dist.files or ()) if len(f.parts) > 1 and not f.parts[0].endswith((".dist-info", ".data", ".egg-info"))} | {
+        f.stem for f in (dist.files or ()) if len(f.parts) == 1 and f.suffix == ".py" and f.stem != "__init__"}
+
+def _env_metadata(root: Path | None = None) -> tuple[dict, dict]:
+    sdirs = _venv_site_dirs(root)
+    if sdirs in _ENV_META_CACHE: return _ENV_META_CACHE[sdirs]
+    dists = importlib.metadata.Distribution.discover(path=list(sdirs)) if sdirs else importlib.metadata.distributions()
+    pkgs, reqs = defaultdict(set), {}
+    for dist in dists:
+        if not dist.metadata or not (name := dist.metadata["Name"]): continue
+        nn = _norm_dist(name)
+        reqs[nn] = tuple(dist.requires or ())
+        for pkg in _dist_top_levels(dist): pkgs[_norm_dist(pkg)].add(nn)
+    res = (dict(pkgs), reqs)
+    _ENV_META_CACHE[sdirs] = res
+    return res
+
+# %% #20327650
+def _pkgs_distributions(root: Path | None = None) -> dict: return _env_metadata(root)[0]
+
+def _expand_requires(dists: set[str], root: Path | None = None) -> frozenset[str]:
+    out, req_map = set(dists), _env_metadata(root)[1]
+    for d in dists: out.update(_norm_dist(m.group(1)) for r in req_map.get(d, ()) if "; extra ==" not in r and (m := _DEP_NAME_RE.match(r)))
     return frozenset(out)
 
 # %% #c9af3202
 def _declared_distributions(root: Path) -> frozenset[str] | None:
     cfg_p = root / "pyproject.toml"
     if not cfg_p.is_file(): return None
-    key = (cfg_p.resolve(), cfg_p.stat().st_mtime_ns)
+    key = (cfg_p.resolve(), cfg_p.stat().st_mtime_ns, _venv_site_dirs(root))
     if key in _DECL_DIST_CACHE: return _DECL_DIST_CACHE[key]
     try: data = tomllib.loads(cfg_p.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError): return None
     if not isinstance(proj := data.get("project"), dict): return None
     raw = list(proj.get("dependencies") or []) + [x for g in (proj.get("optional-dependencies") or {}).values() for x in (g or ())] + [
         x for g in (data.get("dependency-groups") or {}).values() for x in (g or ()) if isinstance(x, str)]
-    res = _expand_requires({_norm_dist(m.group(1)) for s in raw if (m := _DEP_NAME_RE.match(s))})
+    res = _expand_requires({_norm_dist(m.group(1)) for s in raw if (m := _DEP_NAME_RE.match(s))}, root)
     _DECL_DIST_CACHE[key] = res
     return res
 
@@ -73,7 +94,7 @@ def _guarded_import_lines(tree: ast.Module) -> set[int]:
 def undeclared_dep_problems(nb, root: Path, rel: str, ch_map: dict, known_mods: set[str], diag_fn) -> list:
     "Flag exported third-party imports not covered by `[project]` dependencies in `pyproject.toml`."
     if (decl := _declared_distributions(root)) is None: return []
-    own, dist_map, seen, problems = _norm_dist(package_name(root) or ""), _pkgs_distributions(), set(), []
+    own, dist_map, seen, problems = _norm_dist(package_name(root) or ""), _pkgs_distributions(root), set(), []
     for idx, cell in enumerate(nb.cells):
         if cell.get("cell_type") != "code" or not is_exported(cell) or (tree := parse_cell_ast(cell)[0]) is None: continue
         guarded = _guarded_import_lines(tree)

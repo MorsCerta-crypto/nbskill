@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from execnb.shell import CaptureShell
 from fastcore.nbio import fm_default_eval, nb_frontmatter, read_nb, write_nb
-from .core import (_parse_ast, cell_eval_eligible, cell_source, chapter_index_map, chapters, find_cell_idx,
+from .core import (_parse_ast, _resolve_python, cell_eval_eligible, cell_source, chapter_index_map, chapters, find_cell_idx,
     notebook_cache, notebook_paths, project_root, source_hash, track_usage, tst_flags_for)
 from .state import notebook_state
 
@@ -109,16 +109,6 @@ if cfg['pkg_parent'] and not has_exec:
 from nbskill.execution import exec_nb
 res = exec_nb(cfg['path'], python=sys.executable, **cfg['opts'])
 print('\\n' + cfg['mark'] + '\\n' + json.dumps(dataclasses.asdict(res)))"""
-
-def _resolve_python(nb_path: Path, python: str | Path | None = None) -> Path:
-    if python is not None: return Path(os.path.abspath(Path(python).expanduser()))
-    root = project_root(nb_path).resolve()
-    for base in (root, *root.parents):
-        for rel in (".venv/bin/python", ".venv/Scripts/python.exe"):
-            cand = base / rel
-            if cand.is_file(): return Path(os.path.abspath(cand))
-        if (base / "fastws.toml").is_file(): break
-    return Path(os.path.abspath(sys.executable))
 
 def _same_interpreter(py_exe: Path) -> bool:
     return os.path.abspath(py_exe) == os.path.abspath(sys.executable) or py_exe.parent.parent == Path(os.path.abspath(sys.prefix))
@@ -349,5 +339,4 @@ def verify_nb(
     targets = [Path(p).expanduser() for p in path] if isinstance(path, (list, tuple)) else [Path(path).expanduser()]
     exported = [str(x) for t in targets for x in (ship_export(str(t)) or ())] if export else []
     exec_res = exec_nbs(path, only_dirty=only_dirty, python=python, flags=flags)
-    rev_target = (path[0] if len(path) == 1 else (project_root(path[0]) if path else ".")) if isinstance(path, (list, tuple)) else path
-    return VerifyResult(str(path), exec_res, exported, review_nb(rev_target, since=since, include_types=include_types))
+    return VerifyResult(str(path), exec_res, exported, review_nb(path, since=since, include_types=include_types))

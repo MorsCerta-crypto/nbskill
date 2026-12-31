@@ -34,7 +34,7 @@ def test_type_review_scope_and_changed_cells(tmp_path, monkeypatch):
     assert all(d.path == 'demo.ipynb' and d.chapter == 'Values' and d.lnhash.startswith('2|') for d in findings)
     clean = review_nb(tmp_path, include_style=False, include_arch=False, include_types=True, since='HEAD')
     assert clean.counts['type'] == 0
-    assert {d.cell_id for d in clean.suppressed if d.source == 'codeskill'} == {'old', 'changed'}
+    assert clean.suppressed == []
     nb = read_nb(path)
     nb.cells[-1].source += '\nmarker = 1'
     nb.cells[-2].outputs = [dict(output_type='stream', name='stdout', text='saved output')]
